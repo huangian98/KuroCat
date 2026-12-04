@@ -568,6 +568,32 @@ struct GamepadPose {
     }
 }
 
+struct HairGrowth {
+    private(set) var isBald = false
+    private var lastStroke: CFTimeInterval = -1
+    private var excessDistance: CGFloat = 0
+
+    mutating func stroke(distance: CGFloat, now: CFTimeInterval) {
+        guard !isBald else { return }
+        let elapsed = now - lastStroke
+        lastStroke = now
+        guard elapsed > 0 && elapsed <= 0.12 else {
+            excessDistance = 0
+            return
+        }
+
+        // Accumulate only distance above a gentle petting pace (canvas points/second).
+        excessDistance = max(0, excessDistance + distance - 350 * CGFloat(elapsed))
+        isBald = excessDistance >= 185
+    }
+
+    mutating func applyCream() -> Bool {
+        guard isBald else { return false }
+        self = HairGrowth()
+        return true
+    }
+}
+
 final class CatPhysics {
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
@@ -803,6 +829,8 @@ final class CatPhysics {
     private var blinkTimer: CGFloat = 0
 
     // Petting state
+    var hairGrowth = HairGrowth()
+    var showsHairCream: Bool { hairGrowth.isBald && edgePeek.value <= 0.01 }
     private(set) var petHeadIntensity: CGFloat = 0  // 0..1 -> happy closed lime lines
     private(set) var petBodyIntensity: CGFloat = 0  // 0..1 -> blissful half-squint
     private(set) var totalPetSessions: Int = UserDefaults.standard.integer(forKey: "KuroCat.PetCount")
@@ -1139,6 +1167,9 @@ final class CatPhysics {
 
         let energy = min(delta / 26.0, 0.35)
         if isHead {
+            if CatSettings.shared.activeSkin.renderStyle != .beagle {
+                hairGrowth.stroke(distance: delta, now: now)
+            }
             petHeadIntensity = min(1.0, petHeadIntensity + energy + 0.08)
             petBodyIntensity = max(petBodyIntensity, petHeadIntensity * 0.6)
         } else {
@@ -2978,6 +3009,13 @@ enum KuroRig {
     static let lieSquash: CGFloat = 0.42
     static let squashWiden: CGFloat = 0.55
     static let lieWiden: CGFloat = 0.03
+    static let creamX: CGFloat = 108.0
+    static let creamY: CGFloat = 17.0
+    static let creamWidth: CGFloat = 144.0
+    static let creamHeight: CGFloat = 30.0
+    static let scalpHalfWidth: CGFloat = 28.0
+    static let scalpTop: CGFloat = -34.0
+    static let scalpHeight: CGFloat = 22.0
 
     static let gamepadHitHalfWidth: CGFloat = 62.0
     static let gamepadHitTop: CGFloat = -28.0

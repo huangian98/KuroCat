@@ -98,6 +98,34 @@ precondition(focusedPhysics.effectiveEyeClosure < 1 && (focusedPhysics.leftPawTy
              "Typing animation should resume when the password field loses focus")
 print("PASS: password focus closes the eyes and suppresses key visuals until focus changes")
 
+do {
+ let physics = CatPhysics()
+ RenderSettings.shared.coatTheme = .classicBlack
+ func drawHairState() -> CGContext {
+  let ctx = CGContext(data: nil, width: 720, height: 640, bitsPerComponent: 8, bytesPerRow: 720 * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+  ctx.translateBy(x: 0, y: 640)
+  ctx.scaleBy(x: 2, y: -2)
+  CurrentRenderer.draw(in: ctx, physics: physics, showPermissionPill: false)
+  CurrentRenderer.drawHairCream(in: ctx, physics: physics)
+  return ctx
+ }
+ let original = pixels(drawHairState())
+ for i in 0..<120 { physics.hairGrowth.stroke(distance: 4, now: 1 + Double(i) / 60) }
+ precondition(pixels(drawHairState()) == original, "Gentle petting should preserve the coat")
+ for i in 0..<20 { physics.hairGrowth.stroke(distance: 28, now: 10 + Double(i) / 60) }
+ precondition(physics.showsHairCream, "Sustained fast strokes should reveal the cream")
+ let bald = drawHairState()
+ precondition(pixels(bald) != original, "Baldness should change the rendered cat")
+ save(bald, "bald-with-hair-cream.png")
+ physics.edgePeek.value = 0.5
+ precondition(!physics.showsHairCream, "The jar should stay hidden during edge peek")
+ physics.edgePeek.value = 0
+ precondition(physics.hairGrowth.applyCream(), "The cream should apply once")
+ precondition(pixels(drawHairState()) == original, "Applying cream should restore the original coat and hide the cream")
+ precondition(!physics.hairGrowth.applyCream())
+ print("PASS: gentle and rapid petting, cream visibility, and coat restoration")
+}
 var n=0
 let aboveKeyboard = 720 * 460 * 4
 for coat in [CatCoatTheme.siamese] {

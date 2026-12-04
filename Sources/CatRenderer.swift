@@ -4658,6 +4658,63 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
+    private static func drawBaldScalp(in ctx: CGContext, at origin: CGPoint = .zero,
+                                      scaleX: CGFloat = 1, scaleY: CGFloat = 1) {
+        let w = KuroRig.scalpHalfWidth
+        let top = KuroRig.scalpTop
+        let h = KuroRig.scalpHeight
+        ctx.saveGState()
+        ctx.translateBy(x: origin.x, y: origin.y)
+        ctx.scaleBy(x: scaleX, y: scaleY)
+        let scalp = CGMutablePath()
+        scalp.move(to: CGPoint(x: -w, y: top + h * 0.78))
+        scalp.addQuadCurve(to: CGPoint(x: w, y: top + h * 0.78),
+                           control: CGPoint(x: 0, y: top - h * 0.78))
+        scalp.addQuadCurve(to: CGPoint(x: -w, y: top + h * 0.78),
+                           control: CGPoint(x: 0, y: top + h * 1.35))
+        scalp.closeSubpath()
+        ctx.setFillColor(SkinColor.hex(0xEAAB99).ns.cgColor)
+        ctx.addPath(scalp)
+        ctx.fillPath()
+        ctx.setStrokeColor(SkinColor.hex(0xFFDBCA).ns.cgColor)
+        ctx.setLineWidth(2)
+        ctx.setLineCap(.round)
+        ctx.move(to: CGPoint(x: -w * 0.42, y: top + h * 0.32))
+        ctx.addQuadCurve(to: CGPoint(x: w * 0.15, y: top + h * 0.22),
+                         control: CGPoint(x: -w * 0.15, y: top + h * 0.12))
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    static let creamRect = CGRect(x: KuroRig.creamX, y: KuroRig.creamY,
+                                  width: KuroRig.creamWidth, height: KuroRig.creamHeight)
+
+    static func drawHairCream(in ctx: CGContext, physics: CatPhysics) {
+        guard physics.showsHairCream, !CatSettings.shared.isEditMode else { return }
+        let rect = creamRect
+        ctx.saveGState()
+        ctx.setFillColor(SkinColor.hex(0x292338).ns.cgColor)
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil))
+        ctx.fillPath()
+
+        ctx.setFillColor(SkinColor.hex(0xFEE5D4).ns.cgColor)
+        let jar = CGRect(x: rect.minX + 9, y: rect.midY - 2, width: 16, height: 9)
+        ctx.addPath(CGPath(roundedRect: jar, cornerWidth: 3, cornerHeight: 3, transform: nil))
+        ctx.fillPath()
+        ctx.setFillColor(SkinColor.hex(0xC9F280).ns.cgColor)
+        ctx.fill(CGRect(x: jar.minX - 1, y: jar.minY - 5, width: jar.width + 2, height: 4))
+
+        let label = NSAttributedString(string: L("涂抹生发霜", "Apply hair cream", "Нанести крем"), attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ])
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        label.draw(at: CGPoint(x: rect.minX + 33, y: rect.midY - label.size().height / 2))
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
+    }
+
     private static func drawHeadFeatures(
         in ctx: CGContext,
         center: CGPoint,
@@ -4677,6 +4734,10 @@ enum CatRenderer {
         let pitch = physics.headPitch.value  // -1 (up)   .. +1 (down)
         let yawRad = yaw * KuroRig.yawPerUnit              // ~±28.5° authentic head turn
         let pitchRad = pitch * KuroRig.pitchPerUnit          // ~±20.5° authentic head nod
+
+        if physics.hairGrowth.isBald {
+            drawBaldScalp(in: ctx, scaleX: min(1, skin.shape.cheekFullness))
+        }
 
         if skin.renderStyle == .dazed {
             drawDazedFace(in: ctx, physics: physics, eyeTheme: eyeTheme, yawRad: yawRad, pitchRad: pitchRad, scruffStartle: scruffStartle, scruffWide: scruffWide)
@@ -6904,6 +6965,9 @@ enum CatRenderer {
             muzzleRY: 78,
             petBlushAlpha: isPet ? 0.34 * petAmt : 0
         )
+        if physics.hairGrowth.isBald {
+            drawBaldScalp(in: ctx, at: CGPoint(x: 380, y: 472), scaleX: 292 / 48, scaleY: 144 / 37)
+        }
 
         // 7. Bold dark curved closed-eye lines (︶ ︶)
         ctx.setStrokeColor(ink.cgColor)
@@ -7141,6 +7205,10 @@ enum CatRenderer {
             ctx.setLineWidth(lw)
             ctx.addPath(headPath)
             ctx.strokePath()
+        }
+
+        if physics.hairGrowth.isBald {
+            drawBaldScalp(in: ctx, at: CGPoint(x: headCX, y: headCY), scaleX: headRX / 48, scaleY: headRY / 37)
         }
 
         // 8. Huge Watery Anime Boba Eyes (v1_06 full wide open <-> v1_05 flat half-lidded!)
@@ -8009,6 +8077,10 @@ enum CatRenderer {
                 lw: catLW,
                 angerBlush: anger
             )
+
+            if physics.hairGrowth.isBald {
+                drawBaldScalp(in: ctx, at: CGPoint(x: 607, y: 274), scaleX: 3.5, scaleY: 2.7)
+            }
 
             // 2d. Expressive circular boba eyes (normal / hunting starry dilated / dizzy spinning spirals / angry slanted V-brows)
             let gazeX = (poseOverride != nil) ? 0 : physics.eyeGaze.x.value

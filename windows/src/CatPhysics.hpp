@@ -1,5 +1,6 @@
 #pragma once
 #define NOMINMAX
+#include "../../shared/HairGrowth.hpp"
 #include <windows.h>
 #include <cmath>
 #include <string>
@@ -814,7 +815,10 @@ public:
         }
     }
 
-    void registerPetStroke(Pt canvasPoint, float delta, bool isHead, const CatSettings& settings) {
+    HairGrowth hairGrowth;
+    bool showsHairCream() const { return hairGrowth.isBald() && edgePeek.value <= 0.01f; }
+
+    void registerPetStroke(Pt canvasPoint, float delta, bool isHead, const CatSettings& settings, bool canLoseHair = true) {
         if (!settings.petInteraction) return;
         double now = nowSeconds();
         lastPetTime_ = now;
@@ -822,6 +826,7 @@ public:
 
         float energy = std::min(delta / 26.0f, 0.35f);
         if (isHead) {
+            if (canLoseHair) hairGrowth.stroke(delta, now);
             petHeadIntensity = std::min(1.0f, petHeadIntensity + energy + 0.08f);
             petBodyIntensity = std::max(petBodyIntensity, petHeadIntensity * 0.6f);
         } else {

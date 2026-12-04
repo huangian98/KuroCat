@@ -153,11 +153,13 @@ def main():
             raise SystemExit(f'{workshop}/renderer.js not found')
         workshop = None
     consts = load()
-    gamepad = json.loads((ROOT / 'shared/rig.json').read_text(encoding='utf-8'))['gamepad']
+    rig = json.loads((ROOT / 'shared/rig.json').read_text(encoding='utf-8'))
+    desktop_consts = consts + list(rig['hairGrowth'].items())
+    gamepad = rig['gamepad']
     stale = []
     for path, make, insert in targets(workshop):
         text = path.read_text(encoding='utf-8')
-        new = apply(text, make(consts, gamepad), insert)
+        new = apply(text, make(consts if make == js_block else desktop_consts, gamepad), insert)
         if new != text:
             stale.append(path)
             if not args.check:

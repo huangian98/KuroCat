@@ -22,6 +22,10 @@
     "squashWiden": 0.55,
     "lieWiden": 0.03
   },
+  "hairGrowth": {
+    "creamX": 108, "creamY": 17, "creamWidth": 144, "creamHeight": 30,
+    "scalpHalfWidth": 28, "scalpTop": -34, "scalpHeight": 22
+  },
   "gamepad": {
     "hitHalfWidth": 62,
     "hitTop": -28,

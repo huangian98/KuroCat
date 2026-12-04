@@ -3,7 +3,7 @@
 > **所有 AI Agent 与开发者在修改代码、回退提交或发版前，必须先完整阅读本文档！**  
 > 每次完成功能改动、Bug 修复或版本发布后，必须同步更新本文档对应条目。
 
-最后更新：2026-12-03（当前最新线上版本：`v1.7.2`）
+最后更新：2026-12-04（当前最新线上版本：`v1.7.2`）
 
 ---
 
@@ -57,6 +57,7 @@
 | **P1** | 🟢 已纳入 v1.7.2（待实机复测） | **跨不同 DPI 外接显示器拖拽时窗口弹回原屏（#94 / #97）**：Windows 拖拽跨越不同 DPI 显示器时，`WM_DPICHANGED` 不再调用 `applyWindowScaleAndPosition` 读取尚未保存的旧 `settings.posX/posY`；仅在 `obsCaptureMode == 2`（原生边框绿幕窗口）下按当前画布位置重算外框。 | Windows | PR [#104](https://github.com/chanke17/KuroCat/pull/104) |
 | **P2** | 🟡 已纳入 v1.7.2（待实机验证） | **密码框闭眼**：系统识别出密码框获得焦点时闭眼，并暂停按键动画、键帽提示、按键音效与今日击键/KPM 统计。 | macOS / Windows / Linux | PR [#107](https://github.com/chanke17/KuroCat/pull/107)；使用 Secure Event Input / 辅助功能、UI Automation 或 AT-SPI 焦点元数据（Linux 增加取消令牌与旧版注册签名回退）。 |
 | **P1** | 🟢 已纳入 v1.7.2（Windows / Linux 待实机验证） | **打开 GarageBand / Logic 即戴耳机；v1.7.1 起浏览器播放不再戴耳机**：根因是「输出流已打开」≠「正在播放」（DAW 空闲也常开音频引擎），v1.7.1 又用白名单把浏览器排除。现三端统一改为以系统「正在播放」为主信号：macOS 读取 Now Playing（内置 `third_party/mediaremote-adapter`，补充子进程生命周期管理）、Windows 读取 SMTC 并要求会话峰值 > 0、Linux 接受任意 MPRIS `Playing` 播放器；白名单（含汽水音乐 `com.soda.music`）降为兜底并收敛到 `shared/music-players.json` 单一来源。 | macOS / Windows / Linux | PR [#95](https://github.com/chanke17/KuroCat/pull/95) + PR [#106](https://github.com/chanke17/KuroCat/pull/106)；设计见 [music-detection-design.md](music-detection-design.md)；后续：DAW 前台时的「作曲」状态（新功能，未开始） |
+| **P2** | 已实现 | **快速摸头与生发霜**：连续快速来回摸头会露出秃顶；点击弹出的生发霜恢复原毛色。 | macOS / Windows / Linux | 适用于猫咪皮肤。 |
 | **P2** | ✅ **已完成** | **README 与官网赞赏入口**：三语 README 加入赞赏码，官网中英文导航复用赞赏弹窗，图片宽度 260px。 | 文档 / 官网 | 使用作者提供的微信赞赏码 |
 | **P2** | 🟡 已纳入 v1.7.2（待 macOS / Linux 实机复测） | **拖到屏幕外沿扒住边缘只露眼睛**：上下左右四边同构，松手吸附边缘只露眼睛与双前爪，鼠标靠近探头、拖回约 46px 解锁；贴边期间暂停敲键/甩鼠标/生气/眩晕/躺下，点击判定与遮罩同步（已补齐 macOS 探头 Y 轴修正、Linux 动态输入区域/退出恢复与 HiDPI 离屏表面、三端 `scruff=0` 采样及旋转/翻转遮罩对齐，并保留 `windows/build.bat` 修复）。设置 → 互动可关闭，默认开启。 | macOS / Windows / Linux | PR [#103](https://github.com/chanke17/KuroCat/pull/103)；几何在 `shared/EdgePeek.hpp` 与 `Sources/EdgePeek.swift`，单测 `tests/edge-peek/edge_peek_test.cpp` |
 | **P1** | 🟢 已纳入 v1.7.0（待 Windows 实机复测） | **Windows 单次按键重复键帽（#75）**：按设备和来源隔离持键，关联跨源手势，释放后 Async 防重触发，清理拔除设备。 | Windows | PR [#88](https://github.com/chanke17/KuroCat/pull/88)；macOS C++17 回归、项目检查及构建、MinGW 编译通过；Windows 11 26H2 实机验证待完成 |
@@ -95,6 +96,10 @@
 ---
 
 ## 三、历史版本更新与 Bug 修复全量记录
+
+### 未发布
+
+- 新增摸头彩蛋：猫咪被快速连续摸头后会秃顶，点击弹出的「涂抹生发霜」恢复毛发。
 
 ### `v1.7.2`（2026-12-03）
 

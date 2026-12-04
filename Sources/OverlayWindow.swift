@@ -14,6 +14,7 @@ private struct RenderedPose {
         let whiteOutline: Bool
         let overrideSkinIris: Bool
         let tabletActive: Bool
+        let isBald: Bool
     }
 
     struct Appearance: Equatable {
@@ -90,7 +91,8 @@ private struct RenderedPose {
             rotationDeg: settings.rotationDeg,
             whiteOutline: settings.whiteOutline,
             overrideSkinIris: settings.overrideSkinIris,
-            tabletActive: tabletActive
+            tabletActive: tabletActive,
+            isBald: physics.hairGrowth.isBald
         )
         appearance = Appearance(
             foreground: fgAppearance,
@@ -355,6 +357,7 @@ final class CatCanvasView: NSView {
                 ctx.draw(fgImage, in: CGRect(origin: .zero, size: CatPhysics.canvasSize))
                 ctx.restoreGState()
                 CatRenderer.drawOverlays(in: ctx, showPermissionPill: showPill, permissionPillText: pillText)
+                CatRenderer.drawHairCream(in: ctx, physics: physics)
                 if toastActive, let text = toastText {
                     drawToastPill(in: ctx, text: text, alpha: toastProgress)
                 }
@@ -368,6 +371,7 @@ final class CatCanvasView: NSView {
         cachedForegroundPose = nil
         CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: showPill,
                          permissionPillText: pillText)
+        CatRenderer.drawHairCream(in: ctx, physics: physics)
         if toastActive, let text = toastText {
             drawToastPill(in: ctx, text: text, alpha: toastProgress)
         }
@@ -474,8 +478,10 @@ final class CatCanvasView: NSView {
         let zone = CatRenderer.hitTest(point: catPt, physics: physics, showPermissionPill: showPill)
         physics.updateTailHover(canvasPoint: catPt)
 
+        let overCream = physics.showsHairCream && CatRenderer.creamRect.contains(pt)
+
         // Petting triggers strictly on the cat's head (never on keyboard or torso)!
-        if zone == .head {
+        if zone == .head && !overCream {
             let skipPetForHunt = ((CatSettings.shared.activeSkin.renderStyle == .douni || CatSettings.shared.activeSkin.renderStyle == .beagle) && physics.huntIntensity.value > 0.20)
             if !skipPetForHunt, let prev = lastHoverCanvasPt {
                 let delta = hypot(catPt.x - prev.x, catPt.y - prev.y)
@@ -499,11 +505,13 @@ final class CatCanvasView: NSView {
             }
             setCursorIfNeeded(.arrow)
         } else {
-            let shouldIgnore = (zone == .none)
+            let shouldIgnore = zone == .none && !overCream
             if win.ignoresMouseEvents != shouldIgnore {
                 win.ignoresMouseEvents = shouldIgnore
             }
-            if zone == .head || zone == .body {
+            if overCream {
+                setCursorIfNeeded(.pointingHand)
+            } else if zone == .head || zone == .body {
                 setCursorIfNeeded(.openHand)
             } else if zone == .permissionPill {
                 setCursorIfNeeded(.pointingHand)
@@ -567,6 +575,14 @@ final class CatCanvasView: NSView {
                     dismissEditBox()
                     return
                 }
+            }
+
+            if !CatSettings.shared.isEditMode, physics.showsHairCream, CatRenderer.creamRect.contains(pt),
+               (!CatSettings.shared.fullClickThrough || event.modifierFlags.contains(.option)),
+               physics.hairGrowth.applyCream() {
+                needsDisplay = true
+                updateHoverAndClickThrough()
+                return
             }
 
             let catPt = CatRenderer.canvasPointToCatSpace(pt, flipped: CatSettings.shared.flipHorizontal, rotationDeg: CatSettings.shared.rotationDeg)

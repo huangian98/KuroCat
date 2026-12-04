@@ -232,6 +232,7 @@ struct RenderedPoseSnapshot {
     bool showStats = false;
     int language = 0;
     bool isMusicPlaying = false;
+    bool isBald = false;
     int gamepadFrame = -1;
     bool passwordFieldFocused = false;
     bool foregroundBlocksKeys = false;
@@ -258,7 +259,7 @@ struct RenderedPoseSnapshot {
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
                passwordFieldFocused == o.passwordFieldFocused &&
-               isMusicPlaying == o.isMusicPlaying && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
+               isMusicPlaying == o.isMusicPlaying && isBald == o.isBald && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
                activeKeyCount == o.activeKeyCount && activeKeyHash == o.activeKeyHash &&
                totalKeystrokesToday == o.totalKeystrokesToday && totalPetSessions == o.totalPetSessions &&
@@ -6246,8 +6247,10 @@ void tickAndRender(AppState& app) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
         int pets = app.physics.totalPetSessions;
+        HairGrowth hairGrowth = app.physics.hairGrowth;
         app.physics = CatPhysics();
         app.physics.totalPetSessions = pets;
+        app.physics.hairGrowth = hairGrowth;
     }
     app.physics.skinSwap.update(curSkin, dt, app.settings.skinSwapAnimation);
 
@@ -6272,12 +6275,14 @@ void tickAndRender(AppState& app) {
                 Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, app.settings.flipHorizontal, app.settings.rotationDeg);
                 CatHitZone zone = CatRenderer::hitTest(cp, app.physics, activeSkin(app));
                 app.physics.updateTailHover(&cp);
-                if (zone == CatHitZone::Head) {
+                const bool overCream = app.physics.showsHairCream() && isHairCreamPoint(rawCp.x, rawCp.y);
+                if (zone == CatHitZone::Head && !overCream) {
                     bool skipPetForHunt = ((curSkin.renderStyle == SkinRenderStyle::Douni || curSkin.renderStyle == SkinRenderStyle::Beagle) && app.physics.huntIntensity.value > 0.20f);
                     if (!skipPetForHunt && app.hasLastHover) {
                         float d = std::hypot(cp.x - app.lastHoverCanvas.x, cp.y - app.lastHoverCanvas.y);
                         if (d > 1.2f && d < 80.0f) {
-                            app.physics.registerPetStroke(cp, d, true, app.settings);
+                            app.physics.registerPetStroke(cp, d, true, app.settings,
+                                                           curSkin.renderStyle != SkinRenderStyle::Beagle);
                             if (app.physics.totalPetSessions != app.lastSavedPetSessions) {
                                 app.lastSavedPetSessions = app.physics.totalPetSessions;
                                 CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
@@ -6295,7 +6300,7 @@ void tickAndRender(AppState& app) {
                 bool altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
                 bool holdClickable = app.rButtonDown || app.pendingMenuAfterAlt;
                 bool clickThrough = !holdClickable && ((app.settings.fullClickThrough && !altHeld)
-                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None));
+                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None && !overCream));
                 setClickThrough(app.hwnd, clickThrough);
             }
         } else {
@@ -6340,6 +6345,7 @@ void tickAndRender(AppState& app) {
     curPose.showStats = app.settings.showMouseBadges;
     curPose.language = app.settings.language;
     curPose.isMusicPlaying = app.physics.isMusicPlaying;
+    curPose.isBald = app.physics.hairGrowth.isBald();
     curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
     curPose.passwordFieldFocused = app.physics.passwordFieldFocused;
@@ -6386,6 +6392,7 @@ void tickAndRender(AppState& app) {
     g.Clear(app.settings.obsCaptureMode == 2 ? Gdiplus::Color(255, 0, 255, 0) : Gdiplus::Color(0, 0, 0, 0));
     g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
     CatRenderer::draw(g, app.physics, app.settings, activeSkin(app), activeKeyboardSkin(app));
+    CatRenderer::drawHairCream(g, app.physics, app.settings);
 
     g.Flush(Gdiplus::FlushIntentionSync);
     applyEdgePeekMask(app, w, h);
@@ -6608,11 +6615,17 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 int h = std::max(1, (int)(wr.bottom - wr.top));
                 POINT cur = {};
                 GetCursorPos(&cur);
+                Pt rawCp = {
+                    (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
+                    (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
+                };
+                if (!app->settings.isEditMode && (!app->settings.fullClickThrough || altHeld)
+                    && app->physics.showsHairCream() && isHairCreamPoint(rawCp.x, rawCp.y)
+                    && app->physics.hairGrowth.applyCream()) {
+                    app->forceRedraw = true;
+                    return 0;
+                }
                 if (app->settings.isEditMode) {
-                    Pt rawCp = {
-                        (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
-                        (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
-                    };
                     int hit = CatRenderer::hitTestEditOverlay(rawCp);
                     if (hit == 20) {
                         app->isRotating = true;

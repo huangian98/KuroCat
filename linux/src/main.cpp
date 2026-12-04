@@ -475,6 +475,16 @@ static void updateInputShape(LinuxApp& app) {
             cairo_region_union_rectangle(reg, &kbBox);
         }
     }
+    if (app.physics.showsHairCream()) {
+        const int left = (int)std::floor(kurorig::CreamX * s);
+        const int top = (int)std::floor(kurorig::CreamY * s);
+        cairo_rectangle_int_t cream = {
+            left, top,
+            (int)std::ceil((kurorig::CreamX + kurorig::CreamWidth) * s) - left,
+            (int)std::ceil((kurorig::CreamY + kurorig::CreamHeight) * s) - top
+        };
+        cairo_region_union_rectangle(reg, &cream);
+    }
     gtk_widget_input_shape_combine_region(app.window, reg);
     cairo_region_destroy(reg);
 }
@@ -2942,6 +2952,7 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
     cairo_save(cr);
     cairo_scale(cr, (double)w / CatPhysics::CanvasWidth, (double)h / CatPhysics::CanvasHeight);
     CatRenderer::draw(cr, g_app->physics, g_app->settings, activeSkin(*g_app), activeKeyboardSkin(*g_app));
+    CatRenderer::drawHairCream(cr, g_app->physics, g_app->settings);
     cairo_restore(cr);
     return FALSE;
 }
@@ -3076,6 +3087,16 @@ static void applyEdgePeek(LinuxApp& app, int* gtkX, int* gtkY, bool dragging) {
 }
 
 static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
+    if (evt->button == 1 && evt->type == GDK_BUTTON_PRESS && !g_app->settings.isEditMode
+        && (!g_app->settings.fullClickThrough || g_app->clickThroughTemporarilyUnlocked)
+        && g_app->physics.showsHairCream() && g_app->winW > 0 && g_app->winH > 0
+        && isHairCreamPoint(evt->x / g_app->winW * CatPhysics::CanvasWidth,
+                            evt->y / g_app->winH * CatPhysics::CanvasHeight)
+        && g_app->physics.hairGrowth.applyCream()) {
+        updateInputShape(*g_app);
+        gtk_widget_queue_draw(g_app->drawArea);
+        return TRUE;
+    }
     if (evt->button == 3) {
         showPopupMenu(*g_app, evt);
         return TRUE;
@@ -3658,13 +3679,17 @@ static gboolean onFrameTick(gpointer) {
             Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, g_app->settings.flipHorizontal, g_app->settings.rotationDeg);
             CatHitZone zone = CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
             g_app->physics.updateTailHover(&cp);
-            if (zone == CatHitZone::Head) {
+            const bool overCream = g_app->physics.showsHairCream() && isHairCreamPoint(rawCp.x, rawCp.y);
+            if (zone == CatHitZone::Head && !g_app->settings.isEditMode && !overCream) {
                 bool skipPetForHunt = ((activeSkin(*g_app).renderStyle == SkinRenderStyle::Douni || activeSkin(*g_app).renderStyle == SkinRenderStyle::Beagle)
                     && g_app->physics.huntIntensity.value > 0.20f);
                 if (!skipPetForHunt && g_app->hasLastHover) {
                     float d = std::hypot(cp.x - g_app->lastHoverCanvas.x, cp.y - g_app->lastHoverCanvas.y);
                     if (d > 1.2f && d < 80.0f) {
-                        g_app->physics.registerPetStroke(cp, d, true, g_app->settings);
+                        const bool wasBald = g_app->physics.hairGrowth.isBald();
+                        g_app->physics.registerPetStroke(cp, d, true, g_app->settings,
+                                                        activeSkin(*g_app).renderStyle != SkinRenderStyle::Beagle);
+                        if (!wasBald && g_app->physics.hairGrowth.isBald()) updateInputShape(*g_app);
                         if (g_app->physics.totalPetSessions != g_app->lastSavedPetSessions) {
                             g_app->lastSavedPetSessions = g_app->physics.totalPetSessions;
                             CatSettings::saveStats(g_app->statsDay, g_app->input.totalKeystrokesToday, g_app->physics.totalPetSessions);
@@ -3743,6 +3768,7 @@ static gboolean onFrameTick(gpointer) {
         float hunt = 0.0f, dizzy = 0.0f, anger = 0.0f, petHead = 0.0f, petBody = 0.0f;
         size_t floatingKeycaps = 0, tabletTrail = 0;
         bool skinSwapping = false;
+        bool isBald = false;
     };
     static RenderedPoseSnapshot s_lastDrawn;
 
@@ -3759,6 +3785,7 @@ static gboolean onFrameTick(gpointer) {
 
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
+        || s_lastDrawn.isBald != ph.hairGrowth.isBald()
         || want < 50
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH
@@ -3795,6 +3822,7 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.winW = winW; s_lastDrawn.winH = winH;
         s_lastDrawn.skinId = curSkin.id; s_lastDrawn.kbSkinId = kbId;
         s_lastDrawn.skinSwapping = ph.isSkinSwapping();
+        s_lastDrawn.isBald = ph.hairGrowth.isBald();
         s_lastDrawn.scale = st.scale; s_lastDrawn.rotationDeg = st.rotationDeg;
         s_lastDrawn.flipHorizontal = st.flipHorizontal;
         s_lastDrawn.isEditMode = st.isEditMode;

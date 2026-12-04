@@ -370,6 +370,27 @@ public:
         draw(cr, physics, settings, skin, KeyboardSkinSpec::builtInTheme((int)settings.keyboardTheme));
     }
 
+    static void drawHairCream(cairo_t* cr, const CatPhysics& physics, const CatSettings& settings) {
+        if (!physics.showsHairCream() || settings.isEditMode) return;
+        constexpr double x = kurorig::CreamX, y = kurorig::CreamY;
+        constexpr double midY = y + kurorig::CreamHeight * 0.5;
+        cairo_save(cr);
+        roundedRect(cr, x, y, kurorig::CreamWidth, kurorig::CreamHeight, 8);
+        cairo_set_source_rgb(cr, 0.161, 0.137, 0.220);
+        cairo_fill(cr);
+        roundedRect(cr, x + 9, midY - 2, 16, 9, 3);
+        cairo_set_source_rgb(cr, 0.996, 0.898, 0.831);
+        cairo_fill(cr);
+        cairo_rectangle(cr, x + 8, midY - 7, 18, 4);
+        cairo_set_source_rgb(cr, 0.788, 0.949, 0.502);
+        cairo_fill(cr);
+
+        const char* label = kuro_i18n::pick(settings.language, "涂抹生发霜", "Apply hair cream", "Нанести крем");
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        drawCenteredLabel(cr, label, 11, "Sans", x + (kurorig::CreamWidth + 26) * 0.5, midY);
+        cairo_restore(cr);
+    }
+
     // True while draw() re-enters itself to paint the seated pose underneath a fading scruff-lift pose.
     static bool& seatedOnlyPass() { static bool v = false; return v; }
 
@@ -3316,6 +3337,31 @@ private:
         cairo_restore(cr);
     }
 
+    static void drawBaldScalp(cairo_t* cr, Pt origin = {0, 0}, double sx = 1, double sy = 1) {
+        const double w = kurorig::ScalpHalfWidth;
+        const double top = kurorig::ScalpTop;
+        const double h = kurorig::ScalpHeight;
+        const double edge = top + h * 0.78;
+        cairo_save(cr);
+        cairo_translate(cr, origin.x, origin.y);
+        cairo_scale(cr, sx, sy);
+        cairo_new_path(cr);
+        cairo_move_to(cr, -w, edge);
+        quadCurveTo(cr, -w, edge, 0, top - h * 0.78, w, edge);
+        quadCurveTo(cr, w, edge, 0, top + h * 1.35, -w, edge);
+        cairo_close_path(cr);
+        cairo_set_source_rgb(cr, 0.918, 0.671, 0.600);
+        cairo_fill(cr);
+
+        cairo_set_source_rgb(cr, 1, 0.859, 0.792);
+        cairo_set_line_width(cr, 2);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_move_to(cr, -w * 0.42, top + h * 0.32);
+        quadCurveTo(cr, -w * 0.42, top + h * 0.32, -w * 0.15, top + h * 0.12, w * 0.15, top + h * 0.22);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
+
     static void drawHeadFeatures(cairo_t* cr, Pt center, const CatPhysics& physics, EyeColorTheme eyeTheme, const SkinSpec& skin,
                                  double scruffStartle = 0.0, double scruffWide = 0.0, bool overrideSkinIris = false) {
         cairo_save(cr);
@@ -3325,6 +3371,8 @@ private:
 
         float yawRad = physics.headYaw.value * kurorig::YawPerUnit;
         float pitchRad = physics.headPitch.value * kurorig::PitchPerUnit;
+
+        if (physics.hairGrowth.isBald()) drawBaldScalp(cr, {0, 0}, std::min(1.0f, skin.shape.cheekFullness));
 
         if (skin.renderStyle == SkinRenderStyle::Dazed) {
             drawDazedFace(cr, physics, eyeTheme, yawRad, pitchRad, scruffStartle, scruffWide);
@@ -5387,6 +5435,7 @@ public:
             { 376.0, 474.0 }, 98.0, 78.0,
             isPet ? 0.34 * petAmt : 0.0
         );
+        if (physics.hairGrowth.isBald()) drawBaldScalp(cr, {380, 472}, 292.0f / 48, 144.0f / 37);
 
         // 7. Bold dark curved closed-eye lines (︶ ︶)
         setCol(cr, ink);
@@ -5606,6 +5655,8 @@ public:
             cairo_set_line_width(cr, lw);
             cairo_stroke(cr);
         }
+
+        if (physics.hairGrowth.isBald()) drawBaldScalp(cr, {(float)headCX, (float)headCY}, headRX / 48, headRY / 37);
 
         // 8. Huge Watery Anime Boba Eyes (v1_06 full wide open <-> v1_05 flat half-lidded!)
         RGBA baseIris = skin.palette.iris.set ? toRGBA(skin.palette.iris) : eyePrimary(eyeTheme);
@@ -5842,6 +5893,8 @@ public:
 
             // 2c. ONE Continuous Soft Plump Oval Head + Both Ears Path (zero boxy corners, zero seams!)
             drawV2UnifiedHeadAndEars(cr, earLagX, earFlare, cream, taupe, ink, catLW, anger);
+
+            if (physics.hairGrowth.isBald()) drawBaldScalp(cr, {607, 274}, 3.5f, 2.7f);
 
             // 2d. Expressive circular boba eyes (normal / hunting starry dilated / dizzy spinning spirals / angry slanted V-brows)
             double gazeX = poseOverride ? 0.0 : (double)physics.eyeGaze.x.value;
