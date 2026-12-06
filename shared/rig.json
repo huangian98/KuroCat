@@ -24,7 +24,7 @@
   },
   "hairGrowth": {
     "creamX": 108, "creamY": 17, "creamWidth": 144, "creamHeight": 30,
-    "scalpHalfWidth": 28, "scalpTop": -34, "scalpHeight": 22
+    "scalpHalfWidth": 26, "scalpTop": -29, "scalpHeight": 16
   },
   "gamepad": {
     "hitHalfWidth": 62,

@@ -3143,6 +3143,10 @@ private:
 
         if (isDazed(skin)) {
             drawDazedFace(g, physics, eyeTheme, yawRad, pitchRad, skin, scruffStartle, scruffWide);
+            if (physics.hairGrowth.isBald()) {
+                drawDouniAngerVein(g, {kurorig::ScalpHalfWidth, kurorig::ScalpTop},
+                                   0.18f, std::min(1.0f, physics.angerIntensity.value));
+            }
             g.Restore(st);
             return;
         }

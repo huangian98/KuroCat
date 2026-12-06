@@ -3667,6 +3667,7 @@ static gboolean onFrameTick(gpointer) {
     const int winX = logicalX * cursorScale, winY = logicalY * cursorScale;
     const int winW = g_app->winW * cursorScale, winH = g_app->winH * cursorScale;
 
+    const bool wasShowingHairCream = g_app->physics.showsHairCream();
     // Petting detection using global cursor position (works in Smart AND Full Click-Through modes!)
     if (!obsHidden && g_app->input.hasExactCursorPosition() &&
         !g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 && winW > 0 && winH > 0) {
@@ -3686,10 +3687,8 @@ static gboolean onFrameTick(gpointer) {
                 if (!skipPetForHunt && g_app->hasLastHover) {
                     float d = std::hypot(cp.x - g_app->lastHoverCanvas.x, cp.y - g_app->lastHoverCanvas.y);
                     if (d > 1.2f && d < 80.0f) {
-                        const bool wasBald = g_app->physics.hairGrowth.isBald();
                         g_app->physics.registerPetStroke(cp, d, true, g_app->settings,
                                                         activeSkin(*g_app).renderStyle != SkinRenderStyle::Beagle);
-                        if (!wasBald && g_app->physics.hairGrowth.isBald()) updateInputShape(*g_app);
                         if (g_app->physics.totalPetSessions != g_app->lastSavedPetSessions) {
                             g_app->lastSavedPetSessions = g_app->physics.totalPetSessions;
                             CatSettings::saveStats(g_app->statsDay, g_app->input.totalKeystrokesToday, g_app->physics.totalPetSessions);
@@ -3745,7 +3744,10 @@ static gboolean onFrameTick(gpointer) {
         g_app->settings.flipHorizontal, (int)std::lround(g_app->settings.rotationDeg * 10.0f)
     };
     static PeekShapeKey lastPeekShapeKey = peekShapeKey;
-    if (gamepadPoseChanged || peekShapeKey != lastPeekShapeKey) updateInputShape(*g_app);
+    if (gamepadPoseChanged || peekShapeKey != lastPeekShapeKey ||
+        wasShowingHairCream != g_app->physics.showsHairCream()) {
+        updateInputShape(*g_app);
+    }
     lastPeekShapeKey = peekShapeKey;
 
     // Idle dirty-check: skip gtk_widget_queue_draw when completely static to achieve 0fps idle redraw.

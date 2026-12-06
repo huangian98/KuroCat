@@ -4741,6 +4741,10 @@ enum CatRenderer {
 
         if skin.renderStyle == .dazed {
             drawDazedFace(in: ctx, physics: physics, eyeTheme: eyeTheme, yawRad: yawRad, pitchRad: pitchRad, scruffStartle: scruffStartle, scruffWide: scruffWide)
+            if physics.hairGrowth.isBald {
+                drawDouniAngerVein(in: ctx, center: CGPoint(x: KuroRig.scalpHalfWidth, y: KuroRig.scalpTop),
+                                   scale: 0.18, alpha: min(1, physics.angerIntensity.value))
+            }
             ctx.restoreGState()
             return
         }

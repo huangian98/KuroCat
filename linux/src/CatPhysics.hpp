@@ -734,7 +734,7 @@ public:
     bool showsHairCream() const { return hairGrowth.isBald() && edgePeek.value <= 0.01f; }
 
     void registerPetStroke(Pt canvasPoint, float delta, bool isHead, const CatSettings& settings, bool canLoseHair = true) {
-        if (!settings.petInteraction) return;
+        if (!settings.petInteraction || hairGrowth.isBald()) return;
         double now = nowSeconds();
         lastPetTime_ = now;
         sleepiness = 0.0f;
@@ -777,12 +777,23 @@ public:
         if (edgePeekHold) floatingKeycaps.clear();
 
         double now = nowSeconds();
+        if (hairGrowth.applyCreamIfDue(now)) {
+            lastPetTime_ = now;
+            sparkles.push_back({{SeatAnchor.x, 88.0f}, {0.0f, -24.0f}, 0.0f, 0.9f, false});
+        }
+        const bool isBald = hairGrowth.isBald();
+
         static const std::unordered_set<PhysicalKey> noKeys;
         const auto& activeKeys = passwordFieldFocused ? noKeys : engine.activeKeys;
         static const std::vector<PhysicalKey> noOrderedKeys;
         const auto& orderedKeys = (passwordFieldFocused || edgePeekHold) ? noOrderedKeys : engine.pressedOrder;
 
-        if (now - lastPetTime_ > 0.28) {
+        if (isBald) {
+            petHeadIntensity = 0.0f;
+            petBodyIntensity = 0.0f;
+            isCurrentlyPetting_ = false;
+            petStrokeAccum_ = 0.0f;
+        } else if (now - lastPetTime_ > 0.28) {
             petHeadIntensity = std::max(0.0f, petHeadIntensity - dt * 1.4f);
             petBodyIntensity = std::max(0.0f, petBodyIntensity - dt * 1.2f);
             if (petHeadIntensity < 0.05f && petBodyIntensity < 0.05f) {
@@ -806,7 +817,7 @@ public:
         }
         hadGamepad = gamepadConnected();
         double lastAny = std::max({engine.lastKeyActivityTime,engine.lastMouseMoveTime,lastPetTime_,lastGamepadActivity});
-        double idleSec = !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
+        double idleSec = !isBald && !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
         if (activeKeys.empty() && idleSec > 42.0 && !isYawning_ && !hasYawnedThisIdle_) {
             isYawning_ = true;
             hasYawnedThisIdle_ = true;
@@ -850,7 +861,7 @@ public:
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         float mouseSpeed = std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
-        if (edgePeekHold) {
+        if (isBald || edgePeekHold) {
             huntIntensity.target = 0.0f;
             fastMouseDuration_ = 0.0f;
             dizzyTimer_ = 0.0f;
@@ -868,7 +879,7 @@ public:
         huntIntensity.step(dt, 85.0f, 16.0f);
         float hunt = std::clamp(huntIntensity.value, 0.0f, 1.0f);
 
-        if (!settings.alwaysHunt && !isScruffDragging_ && dizzyTimer_ <= 0.0f && hunt > 0.42f) {
+        if (!isBald && !settings.alwaysHunt && !isScruffDragging_ && dizzyTimer_ <= 0.0f && hunt > 0.42f) {
             fastMouseDuration_ += dt;
             if (fastMouseDuration_ >= 10.0f) {
                 dizzyTimer_ = 6.0f;
@@ -962,7 +973,9 @@ public:
         // Low-frequency episodic anger: ~3.2s of brisk typing (>= 260 KPM) triggers a brief ~4.2s grumpy burst,
         // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
         float kpmVal = (float)engine.currentKPM();
-        if (edgePeekHold || !settings.enableAnger || isScruffDragging_ || dizzyTimer_ > 0.0f) {
+        if (isBald) {
+            angerIntensity.target = 1.0f;
+        } else if (edgePeekHold || !settings.enableAnger || isScruffDragging_ || dizzyTimer_ > 0.0f) {
             fastTypeAccum_ = 0.0f;
             angerBurstTimer_ = 0.0f;
             angerCooldown_ = std::max(0.0f, angerCooldown_ - dt);

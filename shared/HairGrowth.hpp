@@ -27,6 +27,11 @@ public:
         bald_ = excessDistance_ >= 185.0;
     }
 
+    bool applyCreamIfDue(double now) {
+        // Stroke tracking stops while bald, so lastStroke_ marks when the coat was lost.
+        return bald_ && now >= lastStroke_ + 210.0 && applyCream();
+    }
+
     bool applyCream() {
         if (!bald_) return false;
         *this = HairGrowth{};

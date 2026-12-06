@@ -28,9 +28,9 @@ constexpr float CreamX = 108.0f;
 constexpr float CreamY = 17.0f;
 constexpr float CreamWidth = 144.0f;
 constexpr float CreamHeight = 30.0f;
-constexpr float ScalpHalfWidth = 28.0f;
-constexpr float ScalpTop = -34.0f;
-constexpr float ScalpHeight = 22.0f;
+constexpr float ScalpHalfWidth = 26.0f;
+constexpr float ScalpTop = -29.0f;
+constexpr float ScalpHeight = 16.0f;
 
 constexpr float GamepadHitHalfWidth = 62.0f;
 constexpr float GamepadHitTop = -28.0f;

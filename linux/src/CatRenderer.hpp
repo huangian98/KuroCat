@@ -3376,6 +3376,10 @@ private:
 
         if (skin.renderStyle == SkinRenderStyle::Dazed) {
             drawDazedFace(cr, physics, eyeTheme, yawRad, pitchRad, scruffStartle, scruffWide);
+            if (physics.hairGrowth.isBald()) {
+                drawDouniAngerVein(cr, {kurorig::ScalpHalfWidth, kurorig::ScalpTop},
+                                   0.18f, std::min(1.0f, physics.angerIntensity.value));
+            }
             cairo_restore(cr);
             return;
         }

@@ -245,7 +245,7 @@ struct RenderedPoseSnapshot {
     int headX10 = 0, headY10 = 0;
     int leftPawY10 = 0, rightPawY10 = 0, thirdPawY10 = 0;
     int breath100 = 0, blink100 = 0, sleep100 = 0;
-    int tail10 = 0, purr100 = 0, happy100 = 0;
+    int tail10 = 0, purr100 = 0, happy100 = 0, anger100 = 0;
     int sparkleCount = 0, zzzCount = 0, noteCount = 0;
     int music100 = 0, musicPhase20 = 0, marquee20 = 0;
     int skinSwapMs = -1;
@@ -266,7 +266,7 @@ struct RenderedPoseSnapshot {
                headX10 == o.headX10 && headY10 == o.headY10 &&
                leftPawY10 == o.leftPawY10 && rightPawY10 == o.rightPawY10 && thirdPawY10 == o.thirdPawY10 &&
                breath100 == o.breath100 && blink100 == o.blink100 && sleep100 == o.sleep100 &&
-               tail10 == o.tail10 && purr100 == o.purr100 && happy100 == o.happy100 &&
+               tail10 == o.tail10 && purr100 == o.purr100 && happy100 == o.happy100 && anger100 == o.anger100 &&
                sparkleCount == o.sparkleCount && zzzCount == o.zzzCount && noteCount == o.noteCount &&
                music100 == o.music100 && musicPhase20 == o.musicPhase20 && marquee20 == o.marquee20 &&
                skinSwapMs == o.skinSwapMs;
@@ -6371,6 +6371,7 @@ void tickAndRender(AppState& app) {
     curPose.tail10 = (int)std::lround(app.physics.tailTip.x.value * 10.0f + app.physics.tailPhase * 10.0f);
     curPose.purr100 = (int)std::lround(app.physics.petHeadIntensity * 100.0f);
     curPose.happy100 = (int)std::lround(app.physics.petBodyIntensity * 100.0f);
+    curPose.anger100 = (int)std::lround(app.physics.angerIntensity.value * 100.0f);
     curPose.sparkleCount = (int)app.physics.sparkles.size();
     curPose.music100 = (int)std::lround(app.physics.musicIntensity * 100.0f);
     curPose.musicPhase20 = (app.physics.musicIntensity > 0.01f) ? (int)std::lround(app.physics.musicPhase * 20.0f) : 0;
