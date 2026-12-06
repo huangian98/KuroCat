@@ -176,6 +176,10 @@ enum MenuCmd : UINT {
     CMD_OPEN_SETTINGS,
     CMD_BATCH_DELETE_SKINS,
     CMD_LANG_RU,
+    CMD_FEED_TILAPIA,
+    CMD_FEED_PORK,
+    CMD_FEED_CLAM,
+    CMD_FEED_CANCEL,
     CMD_TIMER_BASE,
     CMD_SKIN_SELECT_BASE = 4000,  // + index into selectable skins
     CMD_SKIN_DELETE_BASE = 5000,
@@ -230,6 +234,7 @@ struct RenderedPoseSnapshot {
     int language = 0;
     bool isMusicPlaying = false;
     bool isBald = false;
+    feeding::Phase feedingPhase = feeding::Phase::Idle;
     int gamepadFrame = -1;
     bool passwordFieldFocused = false;
     size_t floatingKeycapCount = 0;
@@ -260,7 +265,7 @@ struct RenderedPoseSnapshot {
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
                passwordFieldFocused == o.passwordFieldFocused &&
-               floatingKeycapCount == o.floatingKeycapCount &&
+               floatingKeycapCount == o.floatingKeycapCount && feedingPhase == o.feedingPhase &&
                edgePeek == o.edgePeek &&
                isMusicPlaying == o.isMusicPlaying && isBald == o.isBald && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
@@ -5560,6 +5565,16 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(timers),
         utf8ToWide(focus_timer_menu::menuTitle(app.focusTimer, focusTimerNow(), lang)).c_str());
 
+    HMENU food = CreatePopupMenu();
+    AppendMenuW(food, MF_STRING, CMD_FEED_TILAPIA, utf8ToWide(feeding::name(feeding::Snack::Tilapia, lang)).c_str());
+    AppendMenuW(food, MF_STRING, CMD_FEED_PORK, utf8ToWide(feeding::name(feeding::Snack::Pork, lang)).c_str());
+    AppendMenuW(food, MF_STRING, CMD_FEED_CLAM, utf8ToWide(feeding::name(feeding::Snack::Clam, lang)).c_str());
+    if (app.physics.feeding.active()) {
+        AppendMenuW(food, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(food, MF_STRING, CMD_FEED_CANCEL, tr(L"收起零食", L"Put snack away", L"Убрать угощение"));
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(food), tr(L"喂食", L"Feed", L"Покормить"));
+
     // Quick Cat Skin switcher
     HMENU coatMenu = CreatePopupMenu();
     bool customActive = app.skins.find(app.settings.customSkin) != nullptr;
@@ -5676,6 +5691,19 @@ void showContextMenu(AppState& app, POINT screenPt) {
     }
 
     switch (cmd) {
+        case CMD_FEED_TILAPIA:
+        case CMD_FEED_PORK:
+        case CMD_FEED_CLAM:
+            app.settings.isEditMode = false;
+            app.physics.setEdgePeek(kurorig::EdgePeek::Off);
+            app.physics.feeding.offer(static_cast<feeding::Snack>(cmd - CMD_FEED_TILAPIA));
+            if (!app.isVisible) setPetVisible(app, true);
+            app.forceRedraw = true;
+            break;
+        case CMD_FEED_CANCEL:
+            app.physics.feeding = {};
+            app.forceRedraw = true;
+            break;
         case CMD_TOGGLE_VISIBLE:
             setPetVisible(app, !app.isVisible, true);
             break;
@@ -6138,6 +6166,12 @@ void tickAndRender(AppState& app) {
             computeDefaultOrigin(w, h, x, y);
         gazeRect = {x, y, x + w, y + h};
     }
+    if (app.physics.feeding.phase == feeding::Phase::Holding) {
+        POINT cursor = {};
+        if (GetCursorPos(&cursor))
+            app.physics.feeding.follow((float)(cursor.x - wr.left) * CatPhysics::CanvasWidth / w,
+                                       (float)(cursor.y - wr.top) * CatPhysics::CanvasHeight / h);
+    }
     app.physics.step(dt, gazeRect, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
@@ -6187,7 +6221,7 @@ void tickAndRender(AppState& app) {
                     : CatRenderer::hitTest(cp, app.physics, activeSkin(app));
                 app.physics.updateTailHover(peeking ? nullptr : &cp);
                 const bool overCream = app.physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
-                if (zone == CatHitZone::Head && !overCream) {
+                if (zone == CatHitZone::Head && !overCream && app.physics.feeding.phase != feeding::Phase::Holding) {
                     bool skipPetForHunt = ((curSkin.renderStyle == SkinRenderStyle::Douni || curSkin.renderStyle == SkinRenderStyle::Beagle) && app.physics.huntIntensity.value > 0.20f);
                     if (!skipPetForHunt && app.hasLastHover) {
                         float d = std::hypot(cp.x - app.lastHoverCanvas.x, cp.y - app.lastHoverCanvas.y);
@@ -6212,8 +6246,10 @@ void tickAndRender(AppState& app) {
                 bool holdClickable = app.rButtonDown || app.pendingMenuAfterAlt;
                 const bool overClock = app.timerClockSeconds >= 0
                     && app.timerClockBounds && app.timerClockBounds->contains(rawCp.x, rawCp.y);
+                const bool overSnack = app.physics.feeding.active() &&
+                    app.physics.feeding.phase != feeding::Phase::Eating && feeding::State::onTray(rawCp.x, rawCp.y);
                 bool clickThrough = !holdClickable && ((app.settings.fullClickThrough && !altHeld)
-                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None && !overClock && !overCream));
+                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None && !overClock && !overCream && !overSnack));
                 setClickThrough(app.hwnd, clickThrough);
             }
         } else {
@@ -6259,6 +6295,7 @@ void tickAndRender(AppState& app) {
     curPose.language = app.settings.language;
     curPose.isMusicPlaying = app.physics.isMusicPlaying;
     curPose.isBald = app.physics.hairGrowth.isBald();
+    curPose.feedingPhase = app.physics.feeding.phase;
     curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
     curPose.passwordFieldFocused = app.physics.passwordFieldFocused;
@@ -6298,7 +6335,7 @@ void tickAndRender(AppState& app) {
 
     const double alarmElapsed = app.timerClockRinging ? focusTimerNow() - app.timerAlarmStarted : -1;
     const bool clockShaking = timer_clock::alarmShakeActive(alarmElapsed);
-    if (!app.forceRedraw && curPose.floatingKeycapCount == 0 && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
+    if (!app.forceRedraw && !app.physics.feeding.moving() && curPose.floatingKeycapCount == 0 && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
         return;
     }
     app.lastRenderedPose = curPose;
@@ -6329,6 +6366,7 @@ void tickAndRender(AppState& app) {
         }
         CatRenderer::drawHairCream(g, app.physics, app.settings);
         CatRenderer::drawRevivePrompt(g, app.physics, app.settings);
+        CatRenderer::drawFeeding(g, app.physics.feeding, app.settings);
         g.Flush(Gdiplus::FlushIntentionSync);
     }
     if (app.settings.obsCaptureMode == 2) {
@@ -6367,7 +6405,7 @@ double desiredFrameInterval(const AppState& app, double now) {
                   (now - app.input.lastMouseMoveTime < 1.5) ||
                   (now - app.input.lastMouseClickTime < 1.5) ||
                   app.physics.petHeadIntensity > 0.05f ||
-                  app.physics.petBodyIntensity > 0.05f ||
+                  app.physics.petBodyIntensity > 0.05f || app.physics.feeding.moving() ||
                   app.physics.isSkinSwapping();
     if (active) return FRAME_INTERVAL; // 60 Hz when active
     if (app.timerClockRinging
@@ -6590,6 +6628,15 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                     return 0;
                 }
+                if (!app->settings.isEditMode && app->physics.feeding.active()) {
+                    const Pt local = CatRenderer::canvasPointToCatSpace(rawCp, app->settings.flipHorizontal, app->settings.rotationDeg);
+                    const bool onHead = CatRenderer::hitTest(local, app->physics, activeSkin(*app)) == CatHitZone::Head;
+                    if (app->physics.feeding.click(rawCp.x, rawCp.y, onHead)) {
+                        if (app->physics.feeding.phase == feeding::Phase::Holding) SetCapture(hwnd);
+                        app->forceRedraw = true;
+                        return 0;
+                    }
+                }
                 if (app->settings.isEditMode) {
                     int hit = CatRenderer::hitTestEditOverlay(rawCp);
                     if (hit == 20) {
@@ -6714,7 +6761,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 wr = catCanvasRect(hwnd);
                 int nx = app->dragStartWinOrigin.x + (cur.x - app->dragStartCursor.x);
                 int ny = app->dragStartWinOrigin.y + (cur.y - app->dragStartCursor.y);
-                app->physics.setEdgePeek((app->physics.isDizzy || app->settings.isEditMode || app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+                app->physics.setEdgePeek((app->physics.isDizzy || app->physics.feeding.active() || app->settings.isEditMode || app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
                     : dockDragAtDisplayEdge(cur, wr, app->physics.edgePeek, nx, ny));
                 float stepDx = (float)(nx - wr.left);
                 float stepDy = (float)(ny - wr.top);
@@ -6729,6 +6776,22 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_LBUTTONUP:
+            if (app && !app->isDragging && !app->isRotating && app->activeResizeCorner < 0 &&
+                !app->settings.isEditMode && app->physics.feeding.phase == feeding::Phase::Holding) {
+                const RECT frame = catCanvasRect(hwnd);
+                POINT cursor = {};
+                const int width = frame.right - frame.left, height = frame.bottom - frame.top;
+                if (width > 0 && height > 0 && GetCursorPos(&cursor) && PtInRect(&frame, cursor) &&
+                    !clickOnTimerClock(*app, cursor, frame)) {
+                    const Pt point{(float)(cursor.x - frame.left) * CatPhysics::CanvasWidth / width,
+                                   (float)(cursor.y - frame.top) * CatPhysics::CanvasHeight / height};
+                    const Pt local = CatRenderer::canvasPointToCatSpace(point, app->settings.flipHorizontal, app->settings.rotationDeg);
+                    const bool onHead = CatRenderer::hitTest(local, app->physics, activeSkin(*app)) == CatHitZone::Head;
+                    if (app->physics.feeding.deliver(point.x, point.y, onHead)) app->forceRedraw = true;
+                }
+                if (GetCapture() == hwnd) ReleaseCapture();
+                return 0;
+            }
             if (app && app->isRotating) {
                 app->isRotating = false;
                 ReleaseCapture();

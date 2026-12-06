@@ -784,7 +784,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mouseNearPet = mouseMoving && windowFrame.insetBy(dx: -24, dy: -24).contains(input.lastMouseLocation)
         let isAsleep = physics.sleepiness >= 0.95
         let hasActiveSparkles = physics.sparkles.contains { !$0.isSleepZ }
-        let hasMotion = hasActiveSparkles || !physics.floatingKeycaps.isEmpty
+        let hasMotion = hasActiveSparkles || physics.feeding.moving || !physics.floatingKeycaps.isEmpty
             || physics.isSkinSwapping
             || !physics.keyGlow.isEmpty || !physics.tabletTrail.isEmpty
             || physics.kbSparkTimer > 0.005
@@ -881,6 +881,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(visItem)
 
         menu.addItem(focusTimerMenu.makeItem())
+
+        let foodMenu = NSMenu()
+        for snack in CatSnack.allCases {
+            let item = NSMenuItem(title: snack.name, action: #selector(offerSnack(_:)), keyEquivalent: "")
+            item.tag = snack.rawValue
+            item.target = self
+            foodMenu.addItem(item)
+        }
+        if overlayWindow.catView.physics.feeding.active {
+            foodMenu.addItem(.separator())
+            let cancel = NSMenuItem(title: tr("收起零食", "Put snack away", "Убрать угощение"),
+                                    action: #selector(cancelFeeding), keyEquivalent: "")
+            cancel.target = self
+            foodMenu.addItem(cancel)
+        }
+        let foodItem = NSMenuItem(title: tr("喂食", "Feed", "Покормить"), action: nil, keyEquivalent: "")
+        foodItem.submenu = foodMenu
+        menu.addItem(foodItem)
 
         // Quick Cat Skin switcher submenu
         let coatMenu = NSMenu()
@@ -1593,6 +1611,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let num = sender.representedObject as? NSNumber else { return }
         overlayWindow.applyScale(CGFloat(num.doubleValue))
         wakeToActive()
+    }
+
+    @objc private func offerSnack(_ sender: NSMenuItem) {
+        guard let snack = CatSnack(rawValue: sender.tag) else { return }
+        if !isPetVisible { toggleVisibility() }
+        CatSettings.shared.isEditMode = false
+        let view = overlayWindow.catView
+        view.physics.edgePeek = nil
+        view.physics.feeding.offer(snack)
+        wakeToActive(immediateRedraw: true)
+    }
+
+    @objc private func cancelFeeding() {
+        overlayWindow.catView.physics.feeding = CatFeeding()
+        wakeToActive(immediateRedraw: true)
     }
 
     @objc private func selectCoatTheme(_ sender: NSMenuItem) {

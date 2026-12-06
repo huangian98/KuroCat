@@ -3,6 +3,7 @@
 #include <pango/pangocairo.h>
 #include <cmath>
 #include <vector>
+#include <array>
 #include <algorithm>
 #include <unordered_map>
 #include <map>
@@ -19,6 +20,11 @@
 #include "../../shared/GamepadTail.hpp"
 #include "../../shared/KeyboardSkinSpec.hpp"
 #include "../../shared/BeagleAtlas.hpp"
+
+extern "C" {
+extern const uint8_t kurocat_snack_tilapia[], kurocat_snack_pork[], kurocat_snack_clam[];
+extern const uint32_t kurocat_snack_tilapia_size, kurocat_snack_pork_size, kurocat_snack_clam_size;
+}
 
 enum class CatHitZone {
     None,
@@ -358,6 +364,41 @@ public:
         const char* label = kuro_i18n::pick(settings.language, "涂抹生发霜", "Apply hair cream", "Нанести крем");
         cairo_set_source_rgb(cr, 1, 1, 1);
         drawCenteredLabel(cr, label, 11, "Sans", x + (kurorig::CreamWidth + 26) * 0.5, midY);
+        cairo_restore(cr);
+    }
+
+    static void drawFeeding(cairo_t* cr, const feeding::State& state, const CatSettings& settings) {
+        if (!state.active() || settings.isEditMode) return;
+        using namespace kurorig;
+        static const auto assets = [] {
+            const uint8_t* bytes[] = {kurocat_snack_tilapia, kurocat_snack_pork, kurocat_snack_clam};
+            const uint32_t sizes[] = {kurocat_snack_tilapia_size, kurocat_snack_pork_size, kurocat_snack_clam_size};
+            std::array<SkinDecoration, 3> decoded;
+            for (size_t i = 0; i < decoded.size(); ++i)
+                decoded[i].png.assign(bytes[i], bytes[i] + sizes[i]);
+            return decoded;
+        }();
+        if (auto* sprite = decorationSurface(assets[static_cast<size_t>(state.snack)])) {
+            int width = cairo_image_surface_get_width(sprite), height = cairo_image_surface_get_height(sprite);
+            const double scale = SnackSize * state.spriteScale() / std::max(width, height);
+            cairo_save(cr);
+            cairo_translate(cr, state.x - width * scale / 2, state.y - height * scale / 2);
+            cairo_scale(cr, scale, scale);
+            cairo_set_source_surface(cr, sprite, 0, 0);
+            cairo_paint(cr);
+            cairo_restore(cr);
+        }
+        if (state.phase == feeding::Phase::Eating) return;
+        const char* text = state.phase == feeding::Phase::Ready
+            ? kuro_i18n::pick(settings.language, "点击拿起", "Pick up", "Взять")
+            : kuro_i18n::pick(settings.language, "喂到小猫嘴边", "Feed the cat", "Покормить");
+        const double boxY = SnackTrayY + SnackHitRadius - 4;
+        cairo_save(cr);
+        roundedRect(cr, SnackTrayX - SnackHitRadius, boxY, SnackHitRadius * 2, SnackLabelHeight, SnackLabelHeight / 2);
+        cairo_set_source_rgb(cr, 0.161, 0.137, 0.220);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        drawCenteredLabel(cr, text, 10, "Sans", SnackTrayX, boxY + SnackLabelHeight / 2);
         cairo_restore(cr);
     }
 

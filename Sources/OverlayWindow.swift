@@ -424,6 +424,7 @@ final class CatCanvasView: NSView {
         if timerClockBounds != oldBounds { updateHoverAndClickThrough() }
         CatRenderer.drawHairCream(in: ctx, physics: physics)
         CatRenderer.drawRevivePrompt(in: ctx, physics: physics)
+        CatRenderer.drawFeeding(in: ctx, feeding: physics.feeding, isEditing: settings.isEditMode)
         if toastActive, let text = toastText {
             drawToastPill(in: ctx, text: text, alpha: toastProgress)
         }
@@ -511,6 +512,7 @@ final class CatCanvasView: NSView {
             return
         }
         lastHoverWasInside = true
+        physics.feeding.follow(pt)
 
         if hitsTimerClock(at: pt) {
             lastHoverCanvasPt = nil
@@ -543,9 +545,10 @@ final class CatCanvasView: NSView {
         physics.updateTailHover(canvasPoint: physics.edgePeek == nil ? catPt : nil)
 
         let overCream = physics.hairGrowth.isBald && CatRenderer.creamRect.contains(pt)
+        let overSnack = physics.feeding.active && physics.feeding.phase != .eating && CatFeeding.onTray(pt)
 
         // Petting triggers strictly on the cat's head (never on keyboard or torso)!
-        if zone == .head && !overCream {
+        if zone == .head && !overCream && physics.feeding.phase != .holding {
             let skipPetForHunt = ((CatSettings.shared.activeSkin.renderStyle == .douni || CatSettings.shared.activeSkin.renderStyle == .beagle) && physics.huntIntensity.value > 0.20)
             if !skipPetForHunt, let prev = lastHoverCanvasPt {
                 let delta = hypot(catPt.x - prev.x, catPt.y - prev.y)
@@ -569,11 +572,11 @@ final class CatCanvasView: NSView {
             }
             setCursorIfNeeded(.arrow)
         } else {
-            let shouldIgnore = zone == .none && !overCream
+            let shouldIgnore = zone == .none && !overCream && !overSnack
             if win.ignoresMouseEvents != shouldIgnore {
                 win.ignoresMouseEvents = shouldIgnore
             }
-            if overCream {
+            if overCream || overSnack || (physics.feeding.phase == .holding && zone == .head) {
                 setCursorIfNeeded(.pointingHand)
             } else if zone == .head || zone == .body {
                 setCursorIfNeeded(.openHand)
@@ -616,6 +619,13 @@ final class CatCanvasView: NSView {
         }
     }
 
+    private func canFeed(at point: CGPoint) -> Bool {
+        let settings = CatSettings.shared
+        let local = CatRenderer.canvasPointToCatSpace(point, flipped: settings.flipHorizontal,
+                                                      rotationDeg: settings.rotationDeg)
+        return hitZone(at: point, catPoint: local, showPermissionPill: false) == .head
+    }
+
     override func mouseDown(with event: NSEvent) {
         onUserInteraction?()
         pendingDoubleClickToggle = false
@@ -630,6 +640,12 @@ final class CatCanvasView: NSView {
             }
             if hitsTimerClock(at: point) {
                 onTimerClockClick?(event.clickCount)
+                return
+            }
+            if !CatSettings.shared.isEditMode, physics.feeding.active,
+               (!CatSettings.shared.fullClickThrough || event.modifierFlags.contains(.option)),
+               physics.feeding.click(point, onHead: canFeed(at: point)) {
+                needsDisplay = true
                 return
             }
         }
@@ -757,7 +773,7 @@ final class CatCanvasView: NSView {
         )
         let previousEdge = physics.edgePeek
         var nextEdge: EdgePeek?
-        if !physics.isDizzy && !CatSettings.shared.isEditMode && CatSettings.shared.obsCaptureMode == 0 {
+        if !physics.isDizzy && !physics.feeding.active && !CatSettings.shared.isEditMode && CatSettings.shared.obsCaptureMode == 0 {
             let displays = NSScreen.screens.map(\.frame)
             if let display = displays.first(where: { $0.contains(currentScreenPt) }),
                let side = EdgePeek.at(currentScreenPt, on: display, displays: displays, current: previousEdge) {
@@ -783,6 +799,13 @@ final class CatCanvasView: NSView {
     override func mouseUp(with event: NSEvent) {
         onUserInteraction?()
         guard let win = window else { return }
+        if !isDraggingOrResizing, !CatSettings.shared.isEditMode, physics.feeding.phase == .holding,
+           (!CatSettings.shared.fullClickThrough || event.modifierFlags.contains(.option)),
+           let point = canvasPoint(fromScreenPoint: win.convertPoint(toScreen: event.locationInWindow)),
+           !hitsTimerClock(at: point), physics.feeding.deliver(point, onHead: canFeed(at: point)) {
+            needsDisplay = true
+            return
+        }
         if pendingDoubleClickToggle {
             pendingDoubleClickToggle = false
             physics.edgePeek = nil

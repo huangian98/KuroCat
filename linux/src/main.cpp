@@ -499,6 +499,17 @@ static void updateInputShape(LinuxApp& app) {
         };
         cairo_region_union_rectangle(reg, &cream);
     }
+    if (app.physics.feeding.active() && app.physics.feeding.phase != feeding::Phase::Eating) {
+        using namespace kurorig;
+        const float sx = app.winW > 0 ? app.winW / static_cast<float>(CanvasWidth) : s;
+        const float sy = app.winH > 0 ? app.winH / static_cast<float>(CanvasHeight) : s;
+        const int left = (int)std::floor((SnackTrayX - SnackHitRadius) * sx);
+        const int top = (int)std::floor((SnackTrayY - SnackHitRadius) * sy);
+        cairo_rectangle_int_t tray{left, top,
+            (int)std::ceil((SnackTrayX + SnackHitRadius) * sx) - left,
+            (int)std::ceil((SnackTrayY + SnackHitRadius + SnackLabelHeight) * sy) - top};
+        cairo_region_union_rectangle(reg, &tray);
+    }
     gtk_widget_input_shape_combine_region(app.window, reg);
     cairo_region_destroy(reg);
 }
@@ -2803,6 +2814,39 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), parent);
     }
 
+    {
+        GtkWidget* sub = gtk_menu_new();
+        for (const auto snack : {feeding::Snack::Tilapia, feeding::Snack::Pork, feeding::Snack::Clam}) {
+            GtkWidget* item = gtk_menu_item_new_with_label(feeding::name(snack, lang));
+            g_signal_connect(item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+                auto& app = *g_app;
+                app.settings.isEditMode = false;
+                app.physics.setEdgePeek(kurorig::EdgePeek::Off);
+                app.physics.feeding.offer(static_cast<feeding::Snack>(GPOINTER_TO_INT(data)));
+                if (!app.isVisible) {
+                    app.isVisible = true;
+                    if (!app.hiddenByFullscreen) gtk_widget_show(app.window);
+                }
+                updateInputShape(app);
+                gtk_widget_queue_draw(app.drawArea);
+            }), GINT_TO_POINTER(static_cast<int>(snack)));
+            gtk_menu_shell_append(GTK_MENU_SHELL(sub), item);
+        }
+        if (app.physics.feeding.active()) {
+            gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
+            GtkWidget* cancel = gtk_menu_item_new_with_label(tr("收起零食", "Put snack away", "Убрать угощение"));
+            g_signal_connect(cancel, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+                g_app->physics.feeding = {};
+                updateInputShape(*g_app);
+                gtk_widget_queue_draw(g_app->drawArea);
+            }), nullptr);
+            gtk_menu_shell_append(GTK_MENU_SHELL(sub), cancel);
+        }
+        GtkWidget* parent = gtk_menu_item_new_with_label(tr("喂食", "Feed", "Покормить"));
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(parent), sub);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), parent);
+    }
+
     // Quick Cat Skin switcher submenu
     {
         GtkWidget* sub = gtk_menu_new();
@@ -2977,6 +3021,7 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
     }
     CatRenderer::drawHairCream(cr, app.physics, app.settings);
     CatRenderer::drawRevivePrompt(cr, app.physics, app.settings);
+    CatRenderer::drawFeeding(cr, app.physics.feeding, app.settings);
     cairo_restore(cr);
     return FALSE;
 }
@@ -3005,6 +3050,24 @@ static void dismissEditBoxOnOutsideClick(LinuxApp& app) {
     app.physics.setEdgePeek(kurorig::EdgePeek::Off);
     updateInputShape(app);
     gtk_widget_queue_draw(app.drawArea);
+}
+
+static bool interactWithSnack(LinuxApp& app, const GdkEventButton& evt, bool drop) {
+    if (evt.button != 1 || !app.physics.feeding.active() || app.settings.isEditMode ||
+        app.winW <= 0 || app.winH <= 0 ||
+        (app.settings.fullClickThrough && !app.clickThroughTemporarilyUnlocked)) return false;
+    const Pt point{static_cast<float>(evt.x * CatPhysics::CanvasWidth / app.winW),
+                   static_cast<float>(evt.y * CatPhysics::CanvasHeight / app.winH)};
+    if (app.timerClockBounds && app.timerClockBounds->contains(point.x, point.y)) return false;
+    const Pt local = CatRenderer::canvasPointToCatSpace(point, app.settings.flipHorizontal, app.settings.rotationDeg);
+    const bool onHead = CatRenderer::hitTest(local, app.physics, activeSkin(app)) == CatHitZone::Head;
+    const bool handled = drop ? app.physics.feeding.deliver(point.x, point.y, onHead)
+                              : app.physics.feeding.click(point.x, point.y, onHead);
+    if (handled) {
+        updateInputShape(app);
+        gtk_widget_queue_draw(app.drawArea);
+    }
+    return handled;
 }
 
 static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
@@ -3039,6 +3102,7 @@ static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
             return TRUE;
         }
     }
+    if (evt->type == GDK_BUTTON_PRESS && interactWithSnack(app, *evt, false)) return TRUE;
     if (evt->button == 3) {
         showPopupMenu(*g_app, evt);
         return TRUE;
@@ -3198,7 +3262,7 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
         int nx = g_app->dragStartWinX + (int)std::round(evt->x_root - g_app->dragStartRootX);
         int ny = g_app->dragStartWinY + (int)std::round(evt->y_root - g_app->dragStartRootY);
         const auto previousEdge = g_app->physics.edgePeek;
-        g_app->physics.setEdgePeek((g_app->physics.isDizzy || g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+        g_app->physics.setEdgePeek((g_app->physics.isDizzy || g_app->physics.feeding.active() || g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
             : dockDragAtDisplayEdge(*g_app, (int)evt->x_root, (int)evt->y_root, nx, ny));
         if (g_app->physics.edgePeek != previousEdge) {
             updateInputShape(*g_app);
@@ -3221,6 +3285,8 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
 }
 
 static gboolean onButtonRelease(GtkWidget*, GdkEventButton* evt, gpointer) {
+    if (!g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 &&
+        interactWithSnack(*g_app, *evt, true)) return TRUE;
     if (evt->button == 1 && g_app->isRotating) {
         g_app->isRotating = false;
         if (!g_app->rotateMoved) {
@@ -3299,6 +3365,7 @@ static guint desiredFrameIntervalMs(const LinuxApp& app, bool clockShaking = fal
         || std::fabs(app.physics.douniLeftRaise.velocity) > 0.05f
         || std::fabs(app.physics.douniRightRaise.velocity) > 0.05f
         || app.physics.huntIntensity.value > 0.02f
+        || app.physics.feeding.moving()
         || app.physics.dizzyIntensity.value > 0.02f
         || app.physics.angerIntensity.value > 0.02f
         || app.physics.petHeadIntensity > 0.02f || app.physics.petBodyIntensity > 0.02f
@@ -3671,7 +3738,8 @@ static gboolean onFrameTick(gpointer) {
             CatHitZone zone = peeking ? CatHitZone::None : CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
             g_app->physics.updateTailHover(peeking ? nullptr : &cp);
             const bool overCream = g_app->physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
-            if (zone == CatHitZone::Head && !g_app->settings.isEditMode && !overCream) {
+            if (zone == CatHitZone::Head && !g_app->settings.isEditMode && !overCream &&
+                g_app->physics.feeding.phase != feeding::Phase::Holding) {
                 bool skipPetForHunt = ((activeSkin(*g_app).renderStyle == SkinRenderStyle::Douni || activeSkin(*g_app).renderStyle == SkinRenderStyle::Beagle)
                     && g_app->physics.huntIntensity.value > 0.20f);
                 if (!skipPetForHunt && g_app->hasLastHover) {
@@ -3697,6 +3765,12 @@ static gboolean onFrameTick(gpointer) {
     } else if (obsHidden || !g_app->input.hasExactCursorPosition()) {
         g_app->physics.updateTailHover(nullptr);
         g_app->hasLastHover = false;
+    }
+
+    if (winW > 0 && winH > 0 && g_app->input.hasExactCursorPosition()) {
+        const auto cursor = g_app->input.lastCursorPos;
+        g_app->physics.feeding.follow((cursor.x - winX) * CatPhysics::CanvasWidth / winW,
+                                     (cursor.y - winY) * CatPhysics::CanvasHeight / winH);
     }
 
     // Physics clamps dt to 1/25s; sub-step slower idle frames so animations keep real-time speed.
@@ -3742,6 +3816,7 @@ static gboolean onFrameTick(gpointer) {
         bool skinSwapping = false;
         bool clockShaking = false;
         bool isBald = false;
+        feeding::Phase feedingPhase = feeding::Phase::Idle;
     };
     static RenderedPoseSnapshot s_lastDrawn;
 
@@ -3761,6 +3836,7 @@ static gboolean onFrameTick(gpointer) {
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
         || s_lastDrawn.isBald != ph.hairGrowth.isBald()
+        || s_lastDrawn.feedingPhase != ph.feeding.phase
         || want < 50 || s_lastDrawn.clockShaking
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH
@@ -3800,6 +3876,7 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.skinId = curSkin.id; s_lastDrawn.kbSkinId = kbId;
         s_lastDrawn.skinSwapping = ph.isSkinSwapping();
         s_lastDrawn.isBald = ph.hairGrowth.isBald();
+        s_lastDrawn.feedingPhase = ph.feeding.phase;
         s_lastDrawn.scale = st.scale; s_lastDrawn.rotationDeg = st.rotationDeg;
         s_lastDrawn.flipHorizontal = st.flipHorizontal;
         s_lastDrawn.isEditMode = st.isEditMode;

@@ -425,6 +425,31 @@ let settling=CatPhysics();settling.lieIntensity.value=1;settling.lieIntensity.ta
 precondition(settling.isChangingLie,"A lying cat still in motion does not count as changing the lie")
 print("PASS: lying down, sitting up and settling count as lie changes; sitting or lying still does not")
 
+// MARK: - Interactive feeding
+let treatCat = CatPhysics()
+let offerPoint = CatFeeding.tray
+let bitePoint = CGPoint(x: 190, y: 135)
+for snack in CatSnack.allCases {
+    treatCat.feeding.offer(snack)
+    precondition(treatCat.feeding.phase == .ready && treatCat.feeding.snack == snack)
+    precondition(!treatCat.feeding.click(bitePoint, onHead: true), "The snack needs to be picked up first")
+    precondition(treatCat.feeding.click(offerPoint, onHead: false))
+    treatCat.feeding.follow(bitePoint)
+    precondition(treatCat.feeding.position == bitePoint)
+    precondition(!treatCat.feeding.deliver(bitePoint, onHead: false), "Dropping away from the head should keep the snack")
+    precondition(treatCat.feeding.deliver(bitePoint, onHead: true))
+    precondition(!treatCat.feeding.step(0.25) && treatCat.feeding.spriteScale < 1)
+    let sample = ScriptedFrameInput(now: 250, activeKeys: [], orderedKeys: [],
+                                    mouseScreenPos: bitePoint, mouseVelocity: .zero,
+                                    leftMouseDown: false, rightMouseDown: false,
+                                    lastMouseMoveTime: 250, lastMouseClickTime: 0, lastKeyActivityTime: 0)
+    for _ in 0..<18 { treatCat.step(dt: 1.0 / 30, windowFrameInScreen: testFrame, scripted: sample) }
+    precondition(!treatCat.feeding.active && treatCat.petHeadIntensity > 0.5,
+                 "Finishing the snack should clear it and trigger a happy reaction")
+}
+precondition(treatCat.sparkles.count >= 3)
+print("PASS: all three snacks can be picked up, offered and eaten")
+
 // MARK: - Dizzy recovery
 let dizzyCat = CatPhysics()
 var dizzyNow: CFTimeInterval = 300

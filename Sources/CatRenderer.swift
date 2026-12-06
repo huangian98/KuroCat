@@ -4934,6 +4934,47 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
+    private static let snackImages = CatSnack.allCases.map { snack -> CGImage? in
+        guard let url = Bundle.main.url(forResource: snack.assetName, withExtension: "png", subdirectory: "Snacks"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        var rect = CGRect(origin: .zero, size: image.size)
+        return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
+
+    static func drawFeeding(in ctx: CGContext, feeding: CatFeeding, isEditing: Bool) {
+        guard feeding.active, !isEditing, let sprite = snackImages[feeding.snack.rawValue] else { return }
+        let size = KuroRig.snackSize * feeding.spriteScale
+        let ratio = size / CGFloat(max(sprite.width, sprite.height))
+        let w = CGFloat(sprite.width) * ratio
+        let h = CGFloat(sprite.height) * ratio
+        ctx.saveGState()
+        ctx.translateBy(x: feeding.position.x, y: feeding.position.y)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(sprite, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
+        ctx.restoreGState()
+
+        guard feeding.phase != .eating else { return }
+        let text = feeding.phase == .ready
+            ? L("点击拿起", "Pick up", "Взять")
+            : L("喂到小猫嘴边", "Feed the cat", "Покормить")
+        let label = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.white
+        ])
+        let anchor = CatFeeding.tray
+        let labelSize = label.size()
+        let box = CGRect(x: anchor.x - (labelSize.width + 12) / 2,
+                         y: anchor.y + KuroRig.snackHitRadius - 4, width: labelSize.width + 12, height: labelSize.height + 5)
+        ctx.saveGState()
+        ctx.setFillColor(SkinColor.hex(0x292338).ns.cgColor)
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: box.height / 2, cornerHeight: box.height / 2, transform: nil))
+        ctx.fillPath()
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        label.draw(at: CGPoint(x: box.midX - labelSize.width / 2, y: box.midY - labelSize.height / 2))
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
+    }
+
     static func drawRevivePrompt(in ctx: CGContext, physics: CatPhysics) {
         guard physics.isDizzy, !CatSettings.shared.isEditMode else { return }
         let rect = CGRect(x: KuroRig.creamX, y: KuroRig.revivePromptY,
