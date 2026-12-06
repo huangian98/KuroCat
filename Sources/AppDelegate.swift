@@ -176,6 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return self.overlayWindow.catView.physics.passwordFieldFocused
         }
         engine.onKeyDown = { [weak self] key, nativeCode in
+            let allowPeekBadge = self?.overlayWindow.catView.physics.edgePeek != nil &&
+                CatSettings.shared.showKeyBadges && self?.canShowPeekKeyBadge() == true
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.updatePasswordFocus(now: CACurrentMediaTime())
@@ -184,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return
                 }
                 let label = CatSettings.shared.showKeyBadges ? InputEngine.layoutBadge(for: key, nativeCode: nativeCode) : nil
-                self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label)
+                self.overlayWindow.catView.physics.triggerKeyDown(key, badgeLabel: label, allowPeekBadge: allowPeekBadge)
                 KeySoundEngine.shared.keyDown(wide: KeySoundEngine.isWide(key))
                 self.wakeToActive()
             }
@@ -687,6 +689,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.overlayWindow.catView.physics.isMusicPlaying = playing
             }
         }
+    }
+
+    private func canShowPeekKeyBadge() -> Bool {
+        guard !IsSecureEventInputEnabled(), AXIsProcessTrusted() else { return false }
+        // Check focus at the actual key callback, not from the throttled animation state.
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(focusedElementQuery, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+        let element = unsafeDowncast(focused, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(element, 0.04)
+        var role: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
+              let role = role as? String, [kAXTextFieldRole, kAXTextAreaRole].contains(role) else { return false }
+        var subrole: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole)
+        guard result == .success || result == .noValue || result == .attributeUnsupported,
+              (subrole as? String) != kAXSecureTextFieldSubrole else { return false }
+        var stillFocused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(focusedElementQuery, kAXFocusedUIElementAttribute as CFString, &stillFocused) == .success,
+              let stillFocused, CFEqual(focused, stillFocused), !IsSecureEventInputEnabled() else { return false }
+        return true
     }
 
     private let focusedElementQuery = AXUIElementCreateSystemWide()

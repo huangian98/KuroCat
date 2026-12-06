@@ -46,6 +46,34 @@ public:
         g_object_unref(bus_);
     }
 
+    bool canShowPeekKeyBadge() const {
+        if (!bus_ || g_dbus_connection_is_closed(bus_) || sender_.empty() || path_.empty() || pending_ || password_) return false;
+        // A previous focus signal is insufficient. Require fresh state and a known text role.
+        GVariant* role = g_dbus_connection_call_sync(bus_, sender_.c_str(), path_.c_str(),
+            "org.a11y.atspi.Accessible", "GetRole", nullptr, G_VARIANT_TYPE("(u)"),
+            G_DBUS_CALL_FLAGS_NONE, 30, nullptr, nullptr);
+        if (!role) return false;
+        guint32 value = 0;
+        g_variant_get(role, "(u)", &value);
+        g_variant_unref(role);
+        constexpr guint32 textRole = 61, paragraphRole = 73, entryRole = 79;
+        if (value != entryRole && value != textRole && value != paragraphRole) return false;
+
+        GVariant* state = g_dbus_connection_call_sync(bus_, sender_.c_str(), path_.c_str(),
+            "org.a11y.atspi.Accessible", "GetState", nullptr, G_VARIANT_TYPE("(au)"),
+            G_DBUS_CALL_FLAGS_NONE, 30, nullptr, nullptr);
+        if (!state) return false;
+        GVariant* states = g_variant_get_child_value(state, 0);
+        gsize size = 0;
+        const auto* bits = static_cast<const guint32*>(g_variant_get_fixed_array(states, &size, sizeof(guint32)));
+        constexpr guint32 focusedEditable = (1u << 12) | (1u << 7);
+        constexpr guint32 defunctOrStale = (1u << 6) | (1u << 27);
+        const bool active = size > 0 && (bits[0] & (focusedEditable | defunctOrStale)) == focusedEditable;
+        g_variant_unref(states);
+        g_variant_unref(state);
+        return active;
+    }
+
     bool isPassword() const { return password_ && bus_ && !g_dbus_connection_is_closed(bus_); }
     bool suppressKeyVisuals() const { return (pending_ || password_) && bus_ && !g_dbus_connection_is_closed(bus_); }
 

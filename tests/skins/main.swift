@@ -407,3 +407,102 @@ precondition(sittingUp.isChangingLie,"Sitting up does not count as changing the 
 let settling=CatPhysics();settling.lieIntensity.value=1;settling.lieIntensity.target=1;settling.lieIntensity.velocity=0.3
 precondition(settling.isChangingLie,"A lying cat still in motion does not count as changing the lie")
 print("PASS: lying down, sitting up and settling count as lie changes; sitting or lying still does not")
+
+// MARK: - Screen-edge peeking
+let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
+let neighboringDisplay = display.offsetBy(dx: display.width, dy: 0)
+precondition(EdgePeek.at(CGPoint(x: 4, y: 400), on: display, displays: [display], current: nil) == .left)
+precondition(EdgePeek.at(CGPoint(x: 995, y: 400), on: display, displays: [display], current: nil) == .right)
+precondition(EdgePeek.at(CGPoint(x: 995, y: 400), on: display, displays: [display, neighboringDisplay], current: nil) == nil)
+for point in [CGPoint(x: 4, y: 30), CGPoint(x: 4, y: 770),
+              CGPoint(x: 995, y: 30), CGPoint(x: 995, y: 770), CGPoint(x: 500, y: 795)] {
+    precondition(EdgePeek.at(point, on: display, displays: [display], current: nil) == nil,
+                 "Corners and horizontal edges should stay available for normal placement")
+}
+precondition(EdgePeek.at(CGPoint(x: 20, y: 400), on: display, displays: [display], current: .left) == .left)
+precondition(EdgePeek.at(CGPoint(x: 20, y: 400), on: display, displays: [display], current: nil) == nil)
+precondition(EdgePeek.at(CGPoint(x: 40, y: 400), on: display, displays: [display], current: .left) == nil)
+
+// The inward screen direction is mirrored between edges but should have the same local gaze.
+func peekTargets(_ side: EdgePeek, inward: CGFloat, down: CGFloat) -> (CGFloat, CGFloat, CGPoint) {
+    let physics = CatPhysics()
+    physics.edgePeek = side
+    let headX = side == .left ? KuroRig.edgePeekHeadX : KuroRig.canvasWidth - KuroRig.edgePeekHeadX
+    let screenY = KuroRig.canvasHeight - KuroRig.edgePeekHeadY
+    let now: CFTimeInterval = 100
+    let pointer = CGPoint(x: headX + (side == .left ? inward : -inward), y: screenY - down)
+    let idle = ScriptedFrameInput(now: now, activeKeys: [], orderedKeys: [], mouseScreenPos: pointer,
+                                  mouseVelocity: .zero, leftMouseDown: false, rightMouseDown: false,
+                                  lastMouseMoveTime: now, lastMouseClickTime: 0, lastKeyActivityTime: 0)
+    physics.step(dt: 1.0 / 60, windowFrameInScreen: testFrame, scripted: idle)
+    return (physics.headYaw.target, physics.headPitch.target, physics.eyeGaze.target)
+}
+
+let peekInLeft = peekTargets(.left, inward: 220, down: 0)
+let peekInRight = peekTargets(.right, inward: 220, down: 0)
+let peekDown = peekTargets(.left, inward: 0, down: 220)
+let peekUp = peekTargets(.left, inward: 0, down: -220)
+precondition(peekInLeft.1 < 0 && peekInLeft.2.y < 0 &&
+             abs(peekInLeft.0 - peekInRight.0) < 0.001 && peekInLeft.2 == peekInRight.2,
+             "Both edges should mirror the same inward head and eye tracking")
+precondition(peekDown.0 > 0 && peekUp.0 < 0 && peekDown.2.x > 0 && peekUp.2.x < 0,
+             "Both the head and eyes should follow vertical pointer motion")
+
+func peekFrame(_ physics: CatPhysics) -> CGContext {
+    let context = CGContext(data: nil, width: 720, height: 640, bitsPerComponent: 8, bytesPerRow: 720 * 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.translateBy(x: 0, y: 640)
+    context.scaleBy(x: 2, y: -2)
+    CurrentRenderer.draw(in: context, physics: physics, showPermissionPill: false)
+    return context
+}
+
+RenderSettings.shared.coatTheme = .classicBlack
+RenderSettings.shared.eyeTheme = .neonChartreuse
+let defaults = UserDefaults.standard
+let originalArguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+var arguments = originalArguments
+arguments["KuroCat.ShowKeyBadges"] = true
+defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+
+precondition(KuroRig.edgePeekHeadTiltDegrees == 90)
+for (side, name) in [(EdgePeek.left, "left"), (.right, "right")] {
+    let physics = CatPhysics()
+    physics.edgePeek = side
+    func alpha(_ data: [UInt8], _ x: CGFloat, _ y: CGFloat) -> UInt8 {
+        let column = Int(x * 2)
+        let mirroredColumn = side == .left ? column : 719 - column
+        return data[(Int(y * 2) * 720 + mirroredColumn) * 4 + 3]
+    }
+
+    let pose = peekFrame(physics)
+    let data = pixels(pose)
+    precondition(alpha(data, KuroRig.edgePeekHeadX, KuroRig.edgePeekHeadY) > 200, "Missing peeking head")
+    precondition(alpha(data, 10, 184) == 0, "Paw leaked into peeking render")
+    precondition(alpha(data, 180, 240) == 0, "Regular pose leaked into peeking render")
+    precondition(alpha(data, KuroRig.edgePeekBadgeX, KuroRig.edgePeekBadgeY - 26) == 0)
+    save(pose, "peek-\(name).png")
+
+    physics.triggerKeyDown(.a, at: 100, badgeLabel: "A")
+    precondition(physics.floatingKeycaps.isEmpty, "Unverified field showed a key bubble")
+    physics.triggerKeyDown(.a, at: 101, badgeLabel: "A", allowPeekBadge: true)
+    precondition(physics.floatingKeycaps.count == 1)
+    let badge = physics.floatingKeycaps[0]
+    precondition(badge.label == "A")
+    let badgeFrame = peekFrame(physics)
+    let badgeX = side == .left ? badge.position.x : KuroRig.canvasWidth - badge.position.x
+    precondition(alpha(pixels(badgeFrame), badgeX, badge.position.y) > 200, "Key bubble did not render next to the head")
+    save(badgeFrame, "peek-\(name)-key.png")
+
+    physics.passwordFieldFocused = true
+    precondition(physics.floatingKeycaps.isEmpty)
+    physics.triggerKeyDown(.a, at: 102, allowPeekBadge: true)
+    precondition(physics.floatingKeycaps.isEmpty, "Password field showed a key bubble")
+    physics.passwordFieldFocused = false
+    physics.triggerKeyDown(.a, at: 103, allowPeekBadge: true)
+    physics.edgePeek = nil
+    precondition(physics.floatingKeycaps.isEmpty, "Peek bubble remained after undocking")
+}
+defaults.setVolatileDomain(originalArguments, forName: UserDefaults.argumentDomain)
+print("PASS: head-only edge poses, cursor tracking, and protected key bubbles")

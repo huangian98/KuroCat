@@ -70,6 +70,22 @@
     "segmentWidth": 1.4,
     "digitMasks": [63, 6, 91, 79, 102, 109, 125, 7, 127, 111]
   },
+  "edgePeek": {
+    "activationDistance": 12,
+    "cornerClearance": 120,
+    "releaseDistance": 32,
+    "headX": 18,
+    "headY": 116,
+    "headTiltDegrees": 90,
+    "seatDrop": 125,
+    "badgeX": 106,
+    "badgeY": 143,
+    "beagleScale": 0.49,
+    "douniScale": 0.35,
+    "hitWidth": 78,
+    "hitTop": 62,
+    "hitBottom": 180
+  },
   "gamepad": {
     "hitHalfWidth": 62,
     "hitTop": -28,

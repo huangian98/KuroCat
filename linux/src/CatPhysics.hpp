@@ -491,6 +491,12 @@ public:
         passwordFieldFocused = focused;
     }
 
+    kurorig::EdgePeek edgePeek = kurorig::EdgePeek::Off;
+
+    void setEdgePeek(kurorig::EdgePeek side) {
+        if (edgePeek != side) floatingKeycaps.clear();
+        edgePeek = side;
+    }
     float effectiveEyeClosure() const {
         if (passwordFieldFocused) return 1.0f;
         float petClose = std::max(petHeadIntensity, petBodyIntensity * 0.62f);
@@ -503,7 +509,8 @@ public:
 
     void triggerKeyDown(PhysicalKey key, const CatSettings& settings,
                         SkinTypingStyle typingStyle = SkinTypingStyle::Standard,
-                        const InputEngine* engine = nullptr, const std::string& badgeLabel = {}) {
+                        const InputEngine* engine = nullptr, const std::string& badgeLabel = {},
+                        bool allowPeekBadge = false) {
         (void)engine;
         double now = nowSeconds();
         PhysicalKey vk = visualKeyOf(key);
@@ -587,8 +594,14 @@ public:
         }
         sleepiness = 0.0f;
 
-        if (settings.showKeyBadges) {
-            spawnFloatingKeycap(badgeLabel.empty() ? keyBadgeLabel(key) : badgeLabel, pt, now);
+        if (settings.showKeyBadges && !passwordFieldFocused) {
+            using namespace kurorig;
+            const bool peeking = edgePeek != EdgePeek::Off;
+            if (!peeking || allowPeekBadge) {
+                const float badgeX = edgePeek == EdgePeek::Right ? CanvasWidth - EdgePeekBadgeX : EdgePeekBadgeX;
+                const Pt anchor = peeking ? Pt{badgeX, EdgePeekBadgeY} : pt;
+                spawnFloatingKeycap(badgeLabel.empty() ? keyBadgeLabel(key) : badgeLabel, anchor, now);
+            }
         }
     }
 
@@ -619,7 +632,7 @@ public:
             }
             pupilScale.target = 1.12f;
             earTwitch.velocity -= 2.2f;
-            if (settings.showMouseBadges) {
+            if (edgePeek == kurorig::EdgePeek::Off && settings.showMouseBadges) {
                 std::string lbl = (button == 0) ? kuro_i18n::pick(settings.language, "左键", "LMB", "ЛКМ")
                                 : (button == 1) ? kuro_i18n::pick(settings.language, "右键", "RMB", "ПКМ")
                                                 : kuro_i18n::pick(settings.language, "中键", "MMB", "СКМ");
@@ -1367,7 +1380,18 @@ public:
         float musicNod = std::fabs(std::sin(musicPhase)) * 0.14f * musicRhythm;
         float musicSway = std::sin(musicPhase * 0.5f) * 0.068f * musicRhythm;
 
-        if (holdsGamepad()) {
+        if (edgePeek != kurorig::EdgePeek::Off) {
+            const float side = edgePeek == kurorig::EdgePeek::Left ? 1.0f : -1.0f;
+            const float x = side > 0 ? kurorig::EdgePeekHeadX : CanvasWidth - kurorig::EdgePeekHeadX;
+            const float y = kurorig::EdgePeekHeadY + breathingOffset() * 0.35f;
+            const auto gaze = kurorig::edgePeekGaze(
+                (engine.lastCursorPos.x - (winX + x * winScale)) * side,
+                engine.lastCursorPos.y - (winY + y * winScale));
+            lookX = gaze.x;
+            lookY = gaze.y;
+            headYaw.target = lookX;
+            headPitch.target = std::min(1.0f, lookY + musicNod);
+        } else if (holdsGamepad()) {
             lookX = gamepad.x*0.34f;
             lookY = 0.23f+gamepad.y*0.21f;
             headYaw.target = lookX;

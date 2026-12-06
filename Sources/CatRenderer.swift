@@ -271,7 +271,7 @@ enum CatRenderer {
     }
 
     static func canSplitLayers(physics: CatPhysics, skin: SkinSpec) -> Bool {
-        skin.renderStyle != .douni && skin.renderStyle != .beagle && physics.scruffDrag.value <= 0.005 && !physics.holdsGamepad && physics.skinSwap == nil
+        physics.edgePeek == nil && skin.renderStyle != .douni && skin.renderStyle != .beagle && physics.scruffDrag.value <= 0.005 && !physics.holdsGamepad && physics.skinSwap == nil
     }
 
     /// Backdrop only (optional green screen + mouse/tablet + keyboard) for split-layer marquee caching.
@@ -376,6 +376,14 @@ enum CatRenderer {
         if !isPreview && settings.obsCaptureMode == 2 {
             ctx.setFillColor(NSColor(calibratedRed: 0.0, green: 1.0, blue: 0.0, alpha: 1.0).cgColor)
             ctx.fill(CGRect(origin: .zero, size: CatPhysics.canvasSize))
+        }
+        if !isPreview, !settings.isEditMode, let side = physics.edgePeek {
+            drawEdgePeek(in: ctx, side: side, physics: physics, skin: settings.activeSkin, eyeTheme: settings.eyeTheme,
+                         whiteOutline: settings.whiteOutline, overrideSkinIris: settings.overrideSkinIris)
+            drawFloatingKeycaps(in: ctx, physics: physics)
+            if showPermissionPill { drawPermissionPill(in: ctx, text: permissionPillText) }
+            ctx.restoreGState()
+            return
         }
         let flipped = isPreview ? false : settings.flipHorizontal
         let rotationDeg: CGFloat = isPreview ? 0.0 : settings.rotationDeg
@@ -740,6 +748,87 @@ enum CatRenderer {
         ctx.restoreGState()
         return CGRect(x: position.x + bounds.minX * scale, y: position.y + bounds.minY * scale,
                       width: bounds.width * scale, height: bounds.height * scale)
+    }
+
+    private static func drawEdgePeek(in ctx: CGContext, side: EdgePeek, physics: CatPhysics,
+                             skin: SkinSpec, eyeTheme: EyeColorTheme, whiteOutline: Bool, overrideSkinIris: Bool) {
+        ctx.saveGState()
+        ctx.clip(to: CGRect(origin: .zero, size: CatPhysics.canvasSize))
+        if side == .right {
+            ctx.translateBy(x: KuroRig.canvasWidth, y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+        }
+        let head = CGPoint(x: KuroRig.edgePeekHeadX - physics.headPitch.value * 3,
+                           y: KuroRig.edgePeekHeadY + physics.breathingOffset * 0.35 + physics.headYaw.value * 3)
+        let seat = CGPoint(x: head.x, y: head.y + KuroRig.edgePeekSeatDrop)
+        ctx.translateBy(x: head.x, y: head.y)
+        ctx.rotate(by: KuroRig.edgePeekHeadTiltDegrees * .pi / 180)
+        ctx.translateBy(x: -head.x, y: -head.y)
+        switch skin.renderStyle {
+        case .beagle:
+            let scale = KuroRig.edgePeekBeagleScale
+            ctx.saveGState()
+            ctx.translateBy(x: head.x, y: head.y)
+            ctx.scaleBy(x: scale, y: scale)
+            drawBeagleSprite(in: ctx, "earR", cx: -70, cy: -34, sc: 1)
+            drawBeagleSprite(in: ctx, "head", cx: 0, cy: 0, sc: 1)
+            drawBeagleSprite(in: ctx, "earL", cx: 79, cy: -19, sc: 1)
+            if physics.effectiveEyeClosure > 0.72 {
+                drawBeagleSprite(in: ctx, "eyeClosed", cx: -54, cy: 16, sc: 1)
+                drawBeagleSprite(in: ctx, "eyeClosed", cx: 26, cy: 26, sc: 1, flipX: true)
+            } else {
+                drawBeagleSprite(in: ctx, "eyeFrameR", cx: -55, cy: 16, sc: 1)
+                drawBeagleSprite(in: ctx, "eyeFrameL", cx: 29, cy: 28, sc: 1)
+                let gaze = physics.eyeGaze.point
+                drawBeagleSprite(in: ctx, "pupilR", cx: -54 + gaze.x * 4.5, cy: 15 + gaze.y * 3.5, sc: 1)
+                drawBeagleSprite(in: ctx, "pupilL", cx: 29 + gaze.x * 4.5, cy: 26 + gaze.y * 3.5, sc: 1)
+            }
+            drawBeagleSprite(in: ctx, "nose", cx: -28, cy: 50, sc: 1)
+            ctx.restoreGState()
+        case .douni:
+            let cream = skin.palette.body.ns
+            let taupe = (skin.palette.points ?? skin.palette.paws).ns
+            let ink = skin.palette.outline?.ns ?? douniInkColor
+            let scale = KuroRig.edgePeekDouniScale
+            ctx.saveGState()
+            ctx.translateBy(x: head.x, y: head.y)
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -586, y: -262)
+            ctx.setLineJoin(.round)
+            let anger = physics.angerIntensity.value
+            drawV2UnifiedHeadAndEars(in: ctx, earLagX: 0, cream: cream, taupe: taupe, ink: ink, lw: 10.8, angerBlush: anger)
+            if physics.hairGrowth.isBald {
+                drawBaldScalp(in: ctx, at: CGPoint(x: 607, y: 274), scaleX: 3.5, scaleY: 2.7)
+            }
+            let eyes: [(CGFloat, CGFloat, CGFloat, Bool)] = [(518, 262, 47.5, true), (652, 274, 46.5, false)]
+            for (x, y, radius, left) in eyes {
+                drawV2BobaEye(in: ctx, center: CGPoint(x: x, y: y), r: radius, isLeft: left,
+                              gazeX: physics.eyeGaze.point.x, gazeY: physics.eyeGaze.point.y,
+                              blink: physics.effectiveEyeClosure, hunt: 0, dizzy: 0, dizzyPhase: 0,
+                              anger: anger, cream: cream, ink: ink, lw: 10.8)
+            }
+            ctx.restoreGState()
+        default:
+            if whiteOutline {
+                drawEarsLayer(in: ctx, center: head, physics: physics, skin: skin, outlineOnly: true)
+                drawUnifiedSilhouette(in: ctx, seatX: seat.x, seatY: seat.y, headCenter: head, breath: 0,
+                                      physics: physics, skin: skin, outlineOnly: true)
+            }
+            drawEarsLayer(in: ctx, center: head, physics: physics, skin: skin)
+            drawUnifiedSilhouette(in: ctx, seatX: seat.x, seatY: seat.y, headCenter: head, breath: 0,
+                                  physics: physics, skin: skin)
+            drawHeadFeatures(in: ctx, center: head, physics: physics, eyeTheme: eyeTheme, skin: skin,
+                             overrideSkinIris: overrideSkinIris)
+            if !skin.decorations.isEmpty {
+                drawDecorations(in: ctx, seatX: seat.x, seatY: seat.y, head: head, physics: physics,
+                                skin: skin, anchors: [.face, .headTop])
+            }
+        }
+
+        if physics.musicIntensity > 0.01 {
+            drawMusicHeadphones(in: ctx, center: head, physics: physics, eyeTheme: eyeTheme, skin: skin)
+        }
+        ctx.restoreGState()
     }
 
     private static let gamepadArtwork = KuroRig.gamepadShapes.map { shape in

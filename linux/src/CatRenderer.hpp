@@ -367,6 +367,11 @@ public:
     static void draw(cairo_t* cr, const CatPhysics& physics, const CatSettings& settings, const SkinSpec& skin, const KeyboardSkinSpec& kbSkin, timer_clock::Grip* clockGrip = nullptr) {
         whiteOutlineEnabled() = settings.whiteOutline;
         cairo_matrix_t baseMatrix;
+        if (physics.edgePeek != kurorig::EdgePeek::Off && !settings.isEditMode) {
+            drawEdgePeek(cr, physics, skin, settings);
+            drawFloatingKeycaps(cr, physics);
+            return;
+        }
         cairo_get_matrix(cr, &baseMatrix);
         cairo_save(cr);
         if (std::fabs(settings.rotationDeg) > 0.01f) {
@@ -3237,6 +3242,80 @@ private:
     }
 
     // MARK: - 2.5D Eyes & Whiskers
+
+    static void drawEdgePeek(cairo_t* cr, const CatPhysics& physics,
+                             const SkinSpec& skin, const CatSettings& settings) {
+        using namespace kurorig;
+        cairo_save(cr);
+        cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+        cairo_rectangle(cr, 0, 0, CanvasWidth, CanvasHeight);
+        cairo_clip(cr);
+        if (physics.edgePeek == EdgePeek::Right) {
+            cairo_translate(cr, CanvasWidth, 0);
+            cairo_scale(cr, -1, 1);
+        }
+        const Pt head{EdgePeekHeadX - physics.headPitch.value * 3,
+                      EdgePeekHeadY + physics.breathingOffset() * 0.35f + physics.headYaw.value * 3};
+        const Pt seat{head.x, head.y + EdgePeekSeatDrop};
+        const float closure = physics.effectiveEyeClosure();
+        const Pt gaze = physics.eyeGaze.point();
+        cairo_translate(cr, head.x, head.y);
+        cairo_rotate(cr, EdgePeekHeadTiltDegrees * PI / 180.0);
+        cairo_translate(cr, -head.x, -head.y);
+        if (skin.renderStyle == SkinRenderStyle::Beagle) {
+            using namespace beagle_atlas;
+            auto* atlas = getBeagleAtlasSurface();
+            if (atlas) {
+                cairo_save(cr);
+                cairo_translate(cr, head.x, head.y);
+                cairo_scale(cr, EdgePeekBeagleScale, EdgePeekBeagleScale);
+                drawBeagleSprite(cr, atlas, SP_EAR_R, -70, -34, 1);
+                drawBeagleSprite(cr, atlas, SP_HEAD, 0, 0, 1);
+                drawBeagleSprite(cr, atlas, SP_EAR_L, 79, -19, 1);
+                if (closure > 0.72f) {
+                    drawBeagleSprite(cr, atlas, SP_EYE_CLOSED, -54, 16, 1);
+                    drawBeagleSprite(cr, atlas, SP_EYE_CLOSED, 26, 26, 1, 0, true);
+                } else {
+                    drawBeagleSprite(cr, atlas, SP_EYE_FRAME_R, -55, 16, 1);
+                    drawBeagleSprite(cr, atlas, SP_EYE_FRAME_L, 29, 28, 1);
+                    drawBeagleSprite(cr, atlas, SP_PUPIL_R, -54 + gaze.x * 4.5f, 15 + gaze.y * 3.5f, 1);
+                    drawBeagleSprite(cr, atlas, SP_PUPIL_L, 29 + gaze.x * 4.5f, 26 + gaze.y * 3.5f, 1);
+                }
+                drawBeagleSprite(cr, atlas, SP_NOSE, -28, 50, 1);
+                cairo_restore(cr);
+            }
+        } else if (skin.renderStyle == SkinRenderStyle::Douni) {
+            const RGBA cream = toRGBA(skin.palette.body);
+            const RGBA taupe = toRGBA(skin.palette.points.set ? skin.palette.points : skin.palette.paws);
+            const RGBA ink = skin.palette.outline.set ? toRGBA(skin.palette.outline) : douniInkColor;
+            cairo_save(cr);
+            cairo_translate(cr, head.x, head.y);
+            cairo_scale(cr, EdgePeekDouniScale, EdgePeekDouniScale);
+            cairo_translate(cr, -586, -262);
+            const float anger = physics.angerIntensity.value;
+            drawV2UnifiedHeadAndEars(cr, 0, 0, cream, taupe, ink, 10.8f, anger);
+            if (physics.hairGrowth.isBald()) drawBaldScalp(cr, {607, 274}, 3.5f, 2.7f);
+            drawV2BobaEye(cr, {518, 262}, 47.5f, true, gaze.x, gaze.y, closure, 0, 0, 0, anger, cream, ink, 10.8f);
+            drawV2BobaEye(cr, {652, 274}, 46.5f, false, gaze.x, gaze.y, closure, 0, 0, 0, anger, cream, ink, 10.8f);
+            cairo_restore(cr);
+        } else {
+            if (settings.whiteOutline) {
+                drawEarsLayer(cr, head, physics, skin, true);
+                drawUnifiedSilhouette(cr, seat.x, seat.y, head, 0, physics, skin, true);
+            }
+            drawEarsLayer(cr, head, physics, skin);
+            drawUnifiedSilhouette(cr, seat.x, seat.y, head, 0, physics, skin);
+            drawHeadFeatures(cr, head, physics, settings.eyeTheme, skin, 0, 0, settings.overrideSkinIris);
+            if (!skin.decorations.empty()) {
+                drawDecorations(cr, seat.x, seat.y, head, physics, skin, nullptr, nullptr,
+                                anchorBit(SkinAnchorPoint::Face) | anchorBit(SkinAnchorPoint::HeadTop));
+            }
+        }
+        if (physics.musicIntensity > 0.01f) {
+            drawMusicHeadphones(cr, head, physics, settings.eyeTheme, skin);
+        }
+        cairo_restore(cr);
+    }
 
     static void drawMusicHeadphones(cairo_t* cr, Pt center, const CatPhysics& physics, EyeColorTheme eyeTheme, const SkinSpec& skin) {
         double t = std::clamp((double)physics.musicIntensity, 0.0, 1.0);

@@ -443,7 +443,16 @@ static void updateInputShape(LinuxApp& app) {
     // while the cat head/body & mini keyboard remain interactive for petting, dragging & right-click!
     float s = app.settings.scale;
     cairo_region_t* reg = cairo_region_create();
-    if (std::fabs(app.settings.rotationDeg) > 1.0f) {
+    if (app.physics.edgePeek != kurorig::EdgePeek::Off) {
+        const float x = app.physics.edgePeek == kurorig::EdgePeek::Left
+            ? 0.0f : kurorig::CanvasWidth - kurorig::EdgePeekHitWidth;
+        cairo_rectangle_int_t peekBox = {
+            (int)std::floor(x * s), (int)std::floor(kurorig::EdgePeekHitTop * s),
+            (int)std::ceil(kurorig::EdgePeekHitWidth * s),
+            (int)std::ceil((kurorig::EdgePeekHitBottom - kurorig::EdgePeekHitTop) * s)
+        };
+        cairo_region_union_rectangle(reg, &peekBox);
+    } else if (std::fabs(app.settings.rotationDeg) > 1.0f) {
         cairo_rectangle_int_t rotBox = { (int)(28 * s), (int)(24 * s), (int)(304 * s), (int)(272 * s) };
         cairo_region_union_rectangle(reg, &rotBox);
     } else if (activeSkin(app).renderStyle == SkinRenderStyle::Douni || activeSkin(app).renderStyle == SkinRenderStyle::Beagle) {
@@ -500,6 +509,7 @@ static void updateInputShape(LinuxApp& app) {
 
 static void applyOBSMode(LinuxApp& app) {
     if (!app.window) return;
+    app.physics.setEdgePeek(kurorig::EdgePeek::Off);
     bool obsOn = (app.settings.obsCaptureMode > 0);
     bool hideDesk = (obsOn && app.settings.obsHideDesktop);
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(app.window), !obsOn);
@@ -592,6 +602,7 @@ static void getDefaultOrigin(int w, int h, int& outX, int& outY) {
 }
 
 static void applyWindowScaleAndPos(LinuxApp& app, bool anchorBottomCenter) {
+    app.physics.setEdgePeek(kurorig::EdgePeek::Off);
     int newW = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
     int newH = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
 
@@ -2189,6 +2200,7 @@ static void showSettingsWindow() {
         gtk_grid_attach(GTK_GRID(g), app.setEyeCombo, 1, r, 1, 1);
         GtkWidget* editBtn = gtk_button_new_with_label(tr("框选调整", "Edit Box", "Рамка правки"));
         g_signal_connect(editBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer) {
+            g_app->physics.setEdgePeek(kurorig::EdgePeek::Off);
             g_app->settings.isEditMode = !g_app->settings.isEditMode;
             updateInputShape(*g_app);
             if (g_app->drawArea) gtk_widget_queue_draw(g_app->drawArea);
@@ -3174,6 +3186,7 @@ static void dismissEditBoxOnOutsideClick(LinuxApp& app) {
         if (CatRenderer::hitTestEditOverlay(point) >= 0) return;
     }
     app.settings.isEditMode = false;
+    app.physics.setEdgePeek(kurorig::EdgePeek::Off);
     updateInputShape(app);
     gtk_widget_queue_draw(app.drawArea);
 }
@@ -3230,6 +3243,7 @@ static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
                 return TRUE;
             }
         }
+        g_app->physics.setEdgePeek(kurorig::EdgePeek::Off);
         g_app->settings.isEditMode = !g_app->settings.isEditMode;
         updateInputShape(*g_app);
         gtk_widget_queue_draw(g_app->drawArea);
@@ -3278,10 +3292,49 @@ static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
         g_app->lastDragRootX = evt->x_root;
         g_app->lastDragRootY = evt->y_root;
         gtk_window_get_position(GTK_WINDOW(g_app->window), &g_app->dragStartWinX, &g_app->dragStartWinY);
-        g_app->physics.setDragging(g_app->settings.enableDragAnimation, 0.0f, 0.0f);
+        if (g_app->physics.edgePeek != kurorig::EdgePeek::Off) {
+            const float peekX = g_app->physics.edgePeek == kurorig::EdgePeek::Left
+                ? kurorig::EdgePeekHeadX : kurorig::CanvasWidth - kurorig::EdgePeekHeadX;
+            g_app->dragStartWinX += (int)std::lround((peekX - kurorig::SeatX) * g_app->settings.scale);
+        }
+        g_app->physics.setDragging(g_app->settings.enableDragAnimation && g_app->physics.edgePeek == kurorig::EdgePeek::Off,
+                                   0.0f, 0.0f);
         return TRUE;
     }
     return FALSE;
+}
+
+static kurorig::EdgePeek dockDragAtDisplayEdge(const LinuxApp& app, int cursorX, int cursorY, int& x, int& y) {
+    using namespace kurorig;
+    GdkDisplay* display = gtk_widget_get_display(app.window);
+    if (!GDK_IS_X11_DISPLAY(display)) return EdgePeek::Off;
+    auto contains = [](const GdkRectangle& rect, int px, int py) {
+        return px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height;
+    };
+    auto isOnDisplay = [&](int px) {
+        GdkMonitor* monitor = gdk_display_get_monitor_at_point(display, px, cursorY);
+        if (!monitor) return false;
+        GdkRectangle rect{};
+        gdk_monitor_get_geometry(monitor, &rect);
+        return contains(rect, px, cursorY);
+    };
+    GdkMonitor* monitor = gdk_display_get_monitor_at_point(display, cursorX, cursorY);
+    if (!monitor) return EdgePeek::Off;
+    GdkRectangle rect{};
+    gdk_monitor_get_geometry(monitor, &rect);
+    if (!contains(rect, cursorX, cursorY)) return EdgePeek::Off;
+    const int right = rect.x + rect.width;
+    const auto edge = edgePeekAt((float)(cursorX - rect.x), (float)(right - 1 - cursorX), app.physics.edgePeek,
+                                 !isOnDisplay(rect.x - 1), !isOnDisplay(right),
+                                 (float)std::min(cursorY - rect.y, rect.y + rect.height - 1 - cursorY));
+    if (edge != EdgePeek::Off) {
+        int width = 0, height = 0;
+        gtk_window_get_size(GTK_WINDOW(app.window), &width, &height);
+        x = edge == EdgePeek::Left ? rect.x : right - width;
+        const int headOffset = (int)std::lround(height * EdgePeekHeadY / CanvasHeight);
+        y = std::max(rect.y, std::min(rect.y + rect.height - height, cursorY - headOffset));
+    }
+    return edge;
 }
 
 static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
@@ -3328,6 +3381,13 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
     if (g_app->isDragging) {
         int nx = g_app->dragStartWinX + (int)std::round(evt->x_root - g_app->dragStartRootX);
         int ny = g_app->dragStartWinY + (int)std::round(evt->y_root - g_app->dragStartRootY);
+        const auto previousEdge = g_app->physics.edgePeek;
+        g_app->physics.setEdgePeek((g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+            : dockDragAtDisplayEdge(*g_app, (int)evt->x_root, (int)evt->y_root, nx, ny));
+        if (g_app->physics.edgePeek != previousEdge) {
+            updateInputShape(*g_app);
+            gtk_widget_queue_draw(g_app->drawArea);
+        }
         float dx = (float)(evt->x_root - g_app->lastDragRootX);
         float dy = (float)(evt->y_root - g_app->lastDragRootY);
         g_app->lastDragRootX = evt->x_root;
@@ -3336,7 +3396,8 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
         float c = std::cos(rad), s = std::sin(rad);
         float localDx = dx * c - dy * s;
         float localDy = dx * s + dy * c;
-        g_app->physics.setDragging(g_app->settings.enableDragAnimation, g_app->settings.flipHorizontal ? -localDx : localDx, localDy);
+        g_app->physics.setDragging(g_app->settings.enableDragAnimation && g_app->physics.edgePeek == kurorig::EdgePeek::Off,
+                                   g_app->settings.flipHorizontal ? -localDx : localDx, localDy);
         gtk_window_move(GTK_WINDOW(g_app->window), nx, ny);
         return TRUE;
     }
@@ -3790,8 +3851,9 @@ static gboolean onFrameTick(gpointer) {
                 (cur.y - (float)winY) / (float)winH * CatPhysics::CanvasHeight
             };
             Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, g_app->settings.flipHorizontal, g_app->settings.rotationDeg);
-            CatHitZone zone = CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
-            g_app->physics.updateTailHover(&cp);
+            const bool peeking = g_app->physics.edgePeek != kurorig::EdgePeek::Off;
+            CatHitZone zone = peeking ? CatHitZone::None : CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
+            g_app->physics.updateTailHover(peeking ? nullptr : &cp);
             const bool overCream = g_app->physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
             if (zone == CatHitZone::Head && !g_app->settings.isEditMode && !overCream) {
                 bool skipPetForHunt = ((activeSkin(*g_app).renderStyle == SkinRenderStyle::Douni || activeSkin(*g_app).renderStyle == SkinRenderStyle::Beagle)
@@ -4071,8 +4133,10 @@ int main(int argc, char** argv) {
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
             CatSettings::saveStats(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
+        const bool allowPeekBadge = app.physics.edgePeek != kurorig::EdgePeek::Off &&
+                                    app.settings.showKeyBadges && app.passwordFocus.canShowPeekKeyBadge();
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, keycode) : std::string{};
-        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input, label);
+        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle, &app.input, label, allowPeekBadge);
         app.keySound.keyDown(isWideKeySound(k));
     };
     app.input.onKeyUp = [&](PhysicalKey k) {
