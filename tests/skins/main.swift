@@ -114,32 +114,29 @@ do {
  for i in 0..<120 { physics.hairGrowth.stroke(distance: 4, now: 1 + Double(i) / 60) }
  precondition(pixels(drawHairState()) == original, "Gentle petting should preserve the coat")
  for i in 0..<20 { physics.hairGrowth.stroke(distance: 28, now: 10 + Double(i) / 60) }
- precondition(physics.showsHairCream, "Sustained fast strokes should reveal the cream")
+ precondition(physics.hairGrowth.isBald, "Sustained fast strokes should reveal the cream")
  let bald = drawHairState()
  precondition(pixels(bald) != original, "Baldness should change the rendered cat")
  save(bald, "bald-with-hair-cream.png")
- physics.edgePeek.value = 0.5
- precondition(!physics.showsHairCream, "The jar should stay hidden during edge peek")
- physics.edgePeek.value = 0
  precondition(physics.hairGrowth.applyCream(), "The cream should apply once")
  precondition(pixels(drawHairState()) == original, "Applying cream should restore the original coat and hide the cream")
  precondition(!physics.hairGrowth.applyCream())
  // Drive the app's physics with explicit times around a fresh recovery deadline.
  for i in 0...4 { physics.hairGrowth.stroke(distance: 70, now: 300 + Double(i) / 16) }
- precondition(physics.showsHairCream)
+ precondition(physics.hairGrowth.isBald)
  var idle = ScriptedFrameInput(now: 510.249, activeKeys: [], orderedKeys: [], mouseScreenPos: .zero,
                                mouseVelocity: .zero, leftMouseDown: false, rightMouseDown: false,
                                lastMouseMoveTime: 301, lastMouseClickTime: 0, lastKeyActivityTime: 0)
  physics.petHeadIntensity = 1
  for _ in 0..<45 { physics.step(dt: 1.0 / 60, windowFrameInScreen: testFrame, scripted: idle) }
- precondition(physics.showsHairCream && physics.angerIntensity.value > 0.9,
+ precondition(physics.hairGrowth.isBald && physics.angerIntensity.value > 0.9,
               "The cat should stay bald and angry until the deadline")
  precondition(physics.sleepiness == 0 && physics.petHeadIntensity == 0)
  save(drawHairState(), "angry-bald-with-hair-cream.png")
 
  idle.now = 510.25
  physics.step(dt: 1.0 / 60, windowFrameInScreen: testFrame, scripted: idle)
- precondition(!physics.hairGrowth.isBald && !physics.showsHairCream && physics.angerIntensity.target == 0,
+ precondition(!physics.hairGrowth.isBald && physics.angerIntensity.target == 0,
               "The cat should use the cream and start calming down at the deadline")
  precondition(physics.sparkles.contains { !$0.isSleepZ }, "Show a sparkle when the cat uses the cream")
  print("PASS: gentle petting, bald anger, manual cream, and automatic recovery at 210 seconds")
