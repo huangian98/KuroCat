@@ -238,6 +238,8 @@ struct RenderedPoseSnapshot {
     bool isBald = false;
     int gamepadFrame = -1;
     bool passwordFieldFocused = false;
+    size_t floatingKeycapCount = 0;
+    kurorig::EdgePeek edgePeek = kurorig::EdgePeek::Off;
     bool foregroundBlocksKeys = false;
     bool leftMouseDown = false;
     bool rightMouseDown = false;
@@ -262,6 +264,8 @@ struct RenderedPoseSnapshot {
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
                passwordFieldFocused == o.passwordFieldFocused &&
+               floatingKeycapCount == o.floatingKeycapCount &&
+               edgePeek == o.edgePeek &&
                isMusicPlaying == o.isMusicPlaying && isBald == o.isBald && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
                activeKeyCount == o.activeKeyCount && activeKeyHash == o.activeKeyHash &&
@@ -1262,6 +1266,37 @@ RECT catOuterRect(HWND hwnd, int mode, DWORD ex, int w, int h) {
     return rect;
 }
 
+static POINT undockedDragOrigin(const RECT& frame, kurorig::EdgePeek side) {
+    POINT origin{frame.left, frame.top};
+    if (side != kurorig::EdgePeek::Off) {
+        const float peekX = side == kurorig::EdgePeek::Left
+            ? kurorig::EdgePeekHeadX : kurorig::CanvasWidth - kurorig::EdgePeekHeadX;
+        origin.x += (LONG)std::lround((peekX - kurorig::SeatX) * (frame.right - frame.left) / kurorig::CanvasWidth);
+    }
+    return origin;
+}
+
+static kurorig::EdgePeek dockDragAtDisplayEdge(POINT cursor, const RECT& frame, kurorig::EdgePeek current,
+                                             int& x, int& y) {
+    using namespace kurorig;
+    HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONULL);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (!monitor || !GetMonitorInfoW(monitor, &info)) return EdgePeek::Off;
+    const RECT display = info.rcMonitor;
+    const auto edge = edgePeekAt((float)(cursor.x - display.left), (float)(display.right - 1 - cursor.x), current,
+                                 !MonitorFromPoint({display.left - 1, cursor.y}, MONITOR_DEFAULTTONULL),
+                                 !MonitorFromPoint({display.right, cursor.y}, MONITOR_DEFAULTTONULL),
+                                 (float)std::min(cursor.y - display.top, display.bottom - 1 - cursor.y));
+    if (edge != EdgePeek::Off) {
+        const int width = frame.right - frame.left, height = frame.bottom - frame.top;
+        x = edge == EdgePeek::Left ? display.left : display.right - width;
+        const int headOffset = (int)std::lround(height * EdgePeekHeadY / CanvasHeight);
+        y = std::max((int)display.top, std::min((int)display.bottom - height, (int)cursor.y - headOffset));
+    }
+    return edge;
+}
+
 void setCatClientBounds(AppState& app, int x, int y, int w, int h, HWND after, UINT flags) {
     RECT outer = catOuterRect(app.hwnd, app.settings.obsCaptureMode,
         static_cast<DWORD>(GetWindowLongPtrW(app.hwnd, GWL_EXSTYLE)), w, h);
@@ -1270,6 +1305,7 @@ void setCatClientBounds(AppState& app, int x, int y, int w, int h, HWND after, U
 }
 
 void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool persist = true) {
+    app.physics.setEdgePeek(kurorig::EdgePeek::Off);
     int newW = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
     int newH = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
 
@@ -1735,6 +1771,7 @@ bool recreateCatWindow(AppState& app) {
     app.inContextMenu = false;
     app.hasLastHover = false;
     app.physics.setDragging(false);
+    app.physics.setEdgePeek(kurorig::EdgePeek::Off);
     app.hiddenByFullscreen = false;
     DragAcceptFiles(old, FALSE);
     DestroyWindow(old); // WM_DESTROY must not tear down process-wide resources.
@@ -4595,6 +4632,7 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         refreshSettingsWindow(*app);
                         break;
                     case ID_BTN_EDIT_MODE:
+                        app->physics.setEdgePeek(kurorig::EdgePeek::Off);
                         app->settings.isEditMode = !app->settings.isEditMode;
                         break;
                     case ID_CHK_FLIP:
@@ -5925,6 +5963,7 @@ void showContextMenu(AppState& app, POINT screenPt) {
             applyOBSMode(app);
             break;
         case CMD_TOGGLE_EDIT:
+            app.physics.setEdgePeek(kurorig::EdgePeek::Off);
             app.settings.isEditMode = !app.settings.isEditMode;
             break;
         case CMD_LANG_ZH:
@@ -6336,8 +6375,11 @@ void tickAndRender(AppState& app) {
                 app.hasLastHover = false;
             } else {
                 Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, app.settings.flipHorizontal, app.settings.rotationDeg);
-                CatHitZone zone = CatRenderer::hitTest(cp, app.physics, activeSkin(app));
-                app.physics.updateTailHover(&cp);
+                const bool peeking = app.physics.edgePeek != kurorig::EdgePeek::Off;
+                CatHitZone zone = peeking
+                    ? (kurorig::edgePeekHit(app.physics.edgePeek, rawCp.x, rawCp.y) ? CatHitZone::Body : CatHitZone::None)
+                    : CatRenderer::hitTest(cp, app.physics, activeSkin(app));
+                app.physics.updateTailHover(peeking ? nullptr : &cp);
                 const bool overCream = app.physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
                 if (zone == CatHitZone::Head && !overCream) {
                     bool skipPetForHunt = ((curSkin.renderStyle == SkinRenderStyle::Douni || curSkin.renderStyle == SkinRenderStyle::Beagle) && app.physics.huntIntensity.value > 0.20f);
@@ -6414,6 +6456,8 @@ void tickAndRender(AppState& app) {
     curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
     curPose.passwordFieldFocused = app.physics.passwordFieldFocused;
+    curPose.edgePeek = app.physics.edgePeek;
+    if (curPose.edgePeek != kurorig::EdgePeek::Off) curPose.floatingKeycapCount = app.physics.floatingKeycaps.size();
     curPose.leftMouseDown = app.input.leftMouseDown;
     curPose.rightMouseDown = app.input.rightMouseDown;
     curPose.activeKeyCount = app.input.activeKeys.size();
@@ -6445,7 +6489,7 @@ void tickAndRender(AppState& app) {
 
     const double alarmElapsed = app.timerClockRinging ? focusTimerNow() - app.timerAlarmStarted : -1;
     const bool clockShaking = timer_clock::alarmShakeActive(alarmElapsed);
-    if (!app.forceRedraw && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
+    if (!app.forceRedraw && curPose.floatingKeycapCount == 0 && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
         return;
     }
     app.lastRenderedPose = curPose;
@@ -6701,6 +6745,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         return 0;
                     }
                 }
+                app->physics.setEdgePeek(kurorig::EdgePeek::Off);
                 app->settings.isEditMode = !app->settings.isEditMode;
             }
             return 0;
@@ -6765,8 +6810,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 app->isDragging = true;
                 app->dragMouseButton = 1;
                 app->dragStartCursor = cur;
-                app->dragStartWinOrigin = { wr.left, wr.top };
-                app->physics.setDragging(app->settings.enableDragAnimation, 0.0f);
+                app->dragStartWinOrigin = undockedDragOrigin(wr, app->physics.edgePeek);
+                app->physics.setDragging(app->settings.enableDragAnimation && app->physics.edgePeek == kurorig::EdgePeek::Off, 0.0f);
                 SetCapture(hwnd);
             }
             return 0;
@@ -6832,8 +6877,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     app->isDragging = true;
                     app->dragMouseButton = 2;
                     app->dragStartCursor = app->rButtonDownCursor;
-                    app->dragStartWinOrigin = { wr.left, wr.top };
-                    app->physics.setDragging(app->settings.enableDragAnimation, 0.0f);
+                    app->dragStartWinOrigin = undockedDragOrigin(wr, app->physics.edgePeek);
+                    app->physics.setDragging(app->settings.enableDragAnimation && app->physics.edgePeek == kurorig::EdgePeek::Off, 0.0f);
                 }
             }
             if (app && app->isDragging) {
@@ -6859,13 +6904,16 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 wr = catCanvasRect(hwnd);
                 int nx = app->dragStartWinOrigin.x + (cur.x - app->dragStartCursor.x);
                 int ny = app->dragStartWinOrigin.y + (cur.y - app->dragStartCursor.y);
+                app->physics.setEdgePeek((app->settings.isEditMode || app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+                    : dockDragAtDisplayEdge(cur, wr, app->physics.edgePeek, nx, ny));
                 float stepDx = (float)(nx - wr.left);
                 float stepDy = (float)(ny - wr.top);
                 float rad = -app->settings.rotationDeg * (3.14159265f / 180.0f);
                 float c = std::cos(rad), s = std::sin(rad);
                 float localDx = stepDx * c - stepDy * s;
                 float localDy = stepDx * s + stepDy * c;
-                app->physics.setDragging(app->settings.enableDragAnimation, app->settings.flipHorizontal ? -localDx : localDx, localDy);
+                app->physics.setDragging(app->settings.enableDragAnimation && app->physics.edgePeek == kurorig::EdgePeek::Off,
+                                         app->settings.flipHorizontal ? -localDx : localDx, localDy);
                 setCatClientBounds(*app, nx, ny, 0, 0, nullptr, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             return 0;
@@ -7483,9 +7531,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
             CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
         }
         if (app.passwordFocus.isPassword()) return;
+        const bool allowPeekBadge = app.physics.edgePeek != kurorig::EdgePeek::Off &&
+                                    app.settings.showKeyBadges && app.passwordFocus.canShowPeekKeyBadge();
         auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, scanCode) : std::wstring{};
         app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
-                                   &app.input.activeKeys, label);
+                                   &app.input.activeKeys, label, allowPeekBadge);
         app.keySound.keyDown(isWideKeySound(k));
     };
     app.input.onKeyUp = [&](PhysicalKey k) {

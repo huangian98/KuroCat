@@ -31,6 +31,20 @@ constexpr float CreamHeight = 30.0f;
 constexpr float ScalpHalfWidth = 26.0f;
 constexpr float ScalpTop = -29.0f;
 constexpr float ScalpHeight = 16.0f;
+constexpr float EdgePeekActivationDistance = 12.0f;
+constexpr float EdgePeekCornerClearance = 120.0f;
+constexpr float EdgePeekReleaseDistance = 32.0f;
+constexpr float EdgePeekHeadX = 18.0f;
+constexpr float EdgePeekHeadY = 116.0f;
+constexpr float EdgePeekHeadTiltDegrees = 90.0f;
+constexpr float EdgePeekSeatDrop = 125.0f;
+constexpr float EdgePeekBadgeX = 106.0f;
+constexpr float EdgePeekBadgeY = 143.0f;
+constexpr float EdgePeekBeagleScale = 0.49f;
+constexpr float EdgePeekDouniScale = 0.35f;
+constexpr float EdgePeekHitWidth = 78.0f;
+constexpr float EdgePeekHitTop = 62.0f;
+constexpr float EdgePeekHitBottom = 180.0f;
 
 constexpr float GamepadHitHalfWidth = 62.0f;
 constexpr float GamepadHitTop = -28.0f;
@@ -158,8 +172,34 @@ inline void timerClockCenter(bool flipped, float rotationDegrees, float& x, floa
     y = centerY + fit * (dx * std::sin(angle) + dy * std::cos(angle));
 }
 
+enum class EdgePeek { Off, Left, Right };
+
+inline EdgePeek edgePeekAt(float leftDistance, float rightDistance, EdgePeek current,
+                          bool leftExposed, bool rightExposed, float distanceFromVerticalEnd) {
+    if (distanceFromVerticalEnd < EdgePeekCornerClearance) return EdgePeek::Off;
+    if (leftExposed && leftDistance <= (current == EdgePeek::Left ? EdgePeekReleaseDistance : EdgePeekActivationDistance))
+        return EdgePeek::Left;
+    if (rightExposed && rightDistance <= (current == EdgePeek::Right ? EdgePeekReleaseDistance : EdgePeekActivationDistance))
+        return EdgePeek::Right;
+    return EdgePeek::Off;
+}
+
+inline bool edgePeekHit(EdgePeek side, float x, float y) {
+    if (side == EdgePeek::Off) return false;
+    const float fromEdge = side == EdgePeek::Left ? x : CanvasWidth - x;
+    return fromEdge >= 0 && fromEdge <= EdgePeekHitWidth &&
+           y >= EdgePeekHitTop && y <= EdgePeekHitBottom;
+}
 
 struct Vec2 { float x, y; };
+
+inline Vec2 edgePeekGaze(float inwardDx, float downwardDy) {
+    const float angle = EdgePeekHeadTiltDegrees * (3.14159265f / 180.0f);
+    const float x = (inwardDx * std::cos(angle) + downwardDy * std::sin(angle)) / 290.0f;
+    const float y = (downwardDy * std::cos(angle) - inwardDx * std::sin(angle)) / 260.0f;
+    const float length = std::max(1.0f, std::hypot(x, y));
+    return {x / length, y / length};
+}
 
 // Depth of a head-space point on the skin's head surface. `whiteSurface` is the flatter smoothstep falloff the
 // built-in milk / bib marks use; skins never set it.

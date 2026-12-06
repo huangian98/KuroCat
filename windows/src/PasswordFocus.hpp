@@ -24,6 +24,17 @@ public:
         if (worker_.joinable()) worker_.join();
     }
 
+    bool canShowPeekKeyBadge() const {
+        // An async UIA snapshot cannot authorize key labels. Check a native Edit control live.
+        GUITHREADINFO info{};
+        info.cbSize = sizeof(info);
+        if (!GetGUIThreadInfo(0, &info) || !info.hwndFocus) return false;
+        wchar_t className[32]{};
+        if (!GetClassNameW(info.hwndFocus, className, 32) || lstrcmpiW(className, L"Edit") != 0) return false;
+        const LONG_PTR style = GetWindowLongPtrW(info.hwndFocus, GWL_STYLE);
+        return style != 0 && (style & (ES_PASSWORD | ES_READONLY)) == 0 && !isPassword();
+    }
+
     bool isPassword() const {
         GUITHREADINFO info{};
         info.cbSize = sizeof(info);

@@ -538,8 +538,8 @@ final class CatCanvasView: NSView {
 
         let catPt = CatRenderer.canvasPointToCatSpace(pt, flipped: CatSettings.shared.flipHorizontal, rotationDeg: CatSettings.shared.rotationDeg)
         let showPill = InputEngine.shared.status.needsAttention
-        let zone = CatRenderer.hitTest(point: catPt, physics: physics, showPermissionPill: showPill)
-        physics.updateTailHover(canvasPoint: catPt)
+        let zone = hitZone(at: pt, catPoint: catPt, showPermissionPill: showPill)
+        physics.updateTailHover(canvasPoint: physics.edgePeek == nil ? catPt : nil)
 
         let overCream = physics.hairGrowth.isBald && CatRenderer.creamRect.contains(pt)
 
@@ -581,6 +581,25 @@ final class CatCanvasView: NSView {
             } else {
                 setCursorIfNeeded(.arrow)
             }
+        }
+    }
+
+    private func hitZone(at point: CGPoint, catPoint: CGPoint, showPermissionPill: Bool) -> CatHitZone {
+        let normalZone = CatRenderer.hitTest(point: catPoint, physics: physics, showPermissionPill: showPermissionPill)
+        guard let side = physics.edgePeek, !CatSettings.shared.isEditMode else { return normalZone }
+        if showPermissionPill, CatRenderer.hitTest(point: point, physics: physics, showPermissionPill: true) == .permissionPill {
+            return .permissionPill
+        }
+        return side.hitTest(point) ? .body : .none
+    }
+
+    private func startWindowDrag(at point: CGPoint, frame: CGRect) {
+        dragStartScreenPt = point
+        dragStartWindowOrigin = frame.origin
+        if let side = physics.edgePeek {
+            let scale = frame.width / KuroRig.canvasWidth
+            let peekX = side == .left ? KuroRig.edgePeekHeadX : KuroRig.canvasWidth - KuroRig.edgePeekHeadX
+            dragStartWindowOrigin.x += (peekX - KuroRig.seatX) * scale
         }
     }
 
@@ -654,7 +673,7 @@ final class CatCanvasView: NSView {
             }
 
             let catPt = CatRenderer.canvasPointToCatSpace(pt, flipped: CatSettings.shared.flipHorizontal, rotationDeg: CatSettings.shared.rotationDeg)
-            let zone = CatRenderer.hitTest(point: catPt, physics: physics, showPermissionPill: showPill)
+            let zone = hitZone(at: pt, catPoint: catPt, showPermissionPill: showPill)
             if zone == .permissionPill {
                 onRequestPermission?()
                 return
@@ -665,16 +684,14 @@ final class CatCanvasView: NSView {
             if event.clickCount == 2 && (zone == .head || zone == .body || CatSettings.shared.isEditMode) {
                 pendingDoubleClickToggle = true
                 doubleClickDownScreenPt = screenPt
-                dragStartScreenPt = screenPt
-                dragStartWindowOrigin = win.frame.origin
+                startWindowDrag(at: screenPt, frame: win.frame)
                 return
             }
         }
 
         isDragging = true
-        dragStartScreenPt = screenPt
-        dragStartWindowOrigin = win.frame.origin
-        physics.setDragging(true, dragDx: 0)
+        startWindowDrag(at: screenPt, frame: win.frame)
+        physics.setDragging(physics.edgePeek == nil, dragDx: 0)
         setCursorIfNeeded(.closedHand)
     }
 
@@ -733,17 +750,32 @@ final class CatCanvasView: NSView {
         guard isDragging else { return }
         let prevX = win.frame.origin.x
         let prevY = win.frame.origin.y
-        let newOrigin = CGPoint(
+        var newOrigin = CGPoint(
             x: dragStartWindowOrigin.x + (currentScreenPt.x - dragStartScreenPt.x),
             y: dragStartWindowOrigin.y + (currentScreenPt.y - dragStartScreenPt.y)
         )
+        let previousEdge = physics.edgePeek
+        var nextEdge: EdgePeek?
+        if !CatSettings.shared.isEditMode && CatSettings.shared.obsCaptureMode == 0 {
+            let displays = NSScreen.screens.map(\.frame)
+            if let display = displays.first(where: { $0.contains(currentScreenPt) }),
+               let side = EdgePeek.at(currentScreenPt, on: display, displays: displays, current: previousEdge) {
+                nextEdge = side
+                newOrigin.x = side == .left ? display.minX : display.maxX - win.frame.width
+                let headOffset = (KuroRig.canvasHeight - KuroRig.edgePeekHeadY) * win.frame.width / KuroRig.canvasWidth
+                newOrigin.y = max(display.minY, min(display.maxY - win.frame.height, currentScreenPt.y - headOffset))
+            }
+        }
+        physics.edgePeek = nextEdge
+        if previousEdge != nextEdge { needsDisplay = true }
         let rawDx = newOrigin.x - prevX
         let rawDy = -(newOrigin.y - prevY)
         // Transform world drag velocity into cat-local orientation so trailing inertia matches world motion at any angle!
         let rad = -CatSettings.shared.rotationDeg * .pi / 180.0
         let localDx = rawDx * cos(rad) - rawDy * sin(rad)
         let localDy = rawDx * sin(rad) + rawDy * cos(rad)
-        physics.setDragging(true, dragDx: CatSettings.shared.flipHorizontal ? -localDx : localDx, dragDy: localDy)
+        physics.setDragging(physics.edgePeek == nil,
+                            dragDx: CatSettings.shared.flipHorizontal ? -localDx : localDx, dragDy: localDy)
         win.setFrameOrigin(newOrigin)
     }
 
@@ -752,6 +784,7 @@ final class CatCanvasView: NSView {
         guard let win = window else { return }
         if pendingDoubleClickToggle {
             pendingDoubleClickToggle = false
+            physics.edgePeek = nil
             CatSettings.shared.isEditMode.toggle()
             needsDisplay = true
             return
@@ -972,6 +1005,7 @@ final class OverlayWindow: NSPanel {
     }
 
     func applyOBSMode() {
+        catView.physics.edgePeek = nil
         let mode = CatSettings.shared.obsCaptureMode
         let hideDesktop = (mode > 0 && CatSettings.shared.obsHideDesktop)
         title = "KuroCat"
@@ -1007,6 +1041,7 @@ final class OverlayWindow: NSPanel {
     }
 
     func applyScale(_ newScale: CGFloat) {
+        catView.physics.edgePeek = nil
         CatSettings.shared.scale = newScale
         let oldFrame = frame
         let newSize = CGSize(
@@ -1025,6 +1060,7 @@ final class OverlayWindow: NSPanel {
     }
 
     func resetPosition() {
+        catView.physics.edgePeek = nil
         let origin = OverlayWindow.defaultOrigin(for: frame.size)
         setFrameOrigin(origin)
         catView.needsDisplay = true

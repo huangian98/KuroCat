@@ -457,6 +457,12 @@ public:
         g.SetInterpolationMode(isIntScale ? InterpolationModeBilinear : InterpolationModeHighQualityBicubic);
         g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
 
+        if (physics.edgePeek != kurorig::EdgePeek::Off && !settings.isEditMode) {
+            drawEdgePeek(g, physics, skin, settings);
+            drawFloatingKeycaps(g, physics);
+            return;
+        }
+
         GraphicsState flipState = g.Save();
         if (std::fabs(settings.rotationDeg) > 0.01f) {
             constexpr float cx = CatPhysics::CanvasWidth * 0.5f;
@@ -3073,6 +3079,79 @@ private:
     }
 
     // MARK: - 2.5D Eyes & Whiskers
+
+    static void drawEdgePeek(Gdiplus::Graphics& g, const CatPhysics& physics,
+                             const SkinSpec& skin, const CatSettings& settings) {
+        using namespace Gdiplus;
+        using namespace kurorig;
+        const auto state = g.Save();
+        g.SetClip(RectF(0, 0, CanvasWidth, CanvasHeight), CombineModeIntersect);
+        if (physics.edgePeek == EdgePeek::Right) {
+            g.TranslateTransform(CanvasWidth, 0);
+            g.ScaleTransform(-1, 1);
+        }
+        const Pt head{EdgePeekHeadX - physics.headPitch.value * 3,
+                      EdgePeekHeadY + physics.breathingOffset() * 0.35f + physics.headYaw.value * 3};
+        const Pt seat{head.x, head.y + EdgePeekSeatDrop};
+        const float closure = physics.effectiveEyeClosure();
+        const Pt gaze = physics.eyeGaze.point();
+        g.TranslateTransform(head.x, head.y);
+        g.RotateTransform(EdgePeekHeadTiltDegrees);
+        g.TranslateTransform(-head.x, -head.y);
+        if (skin.renderStyle == SkinRenderStyle::Beagle) {
+            using namespace beagle_atlas;
+            auto* atlas = getBeagleAtlasBitmap();
+            if (atlas) {
+                const auto headState = g.Save();
+                g.TranslateTransform(head.x, head.y);
+                g.ScaleTransform(EdgePeekBeagleScale, EdgePeekBeagleScale);
+                drawBeagleSprite(g, atlas, SP_EAR_R, -70, -34, 1);
+                drawBeagleSprite(g, atlas, SP_HEAD, 0, 0, 1);
+                drawBeagleSprite(g, atlas, SP_EAR_L, 79, -19, 1);
+                if (closure > 0.72f) {
+                    drawBeagleSprite(g, atlas, SP_EYE_CLOSED, -54, 16, 1);
+                    drawBeagleSprite(g, atlas, SP_EYE_CLOSED, 26, 26, 1, 0, true);
+                } else {
+                    drawBeagleSprite(g, atlas, SP_EYE_FRAME_R, -55, 16, 1);
+                    drawBeagleSprite(g, atlas, SP_EYE_FRAME_L, 29, 28, 1);
+                    drawBeagleSprite(g, atlas, SP_PUPIL_R, -54 + gaze.x * 4.5f, 15 + gaze.y * 3.5f, 1);
+                    drawBeagleSprite(g, atlas, SP_PUPIL_L, 29 + gaze.x * 4.5f, 26 + gaze.y * 3.5f, 1);
+                }
+                drawBeagleSprite(g, atlas, SP_NOSE, -28, 50, 1);
+                g.Restore(headState);
+            }
+        } else if (skin.renderStyle == SkinRenderStyle::Douni) {
+            const Color cream = col(skin.palette.body);
+            const Color taupe = col(skin.palette.points.set ? skin.palette.points : skin.palette.paws);
+            const Color ink = skin.palette.outline.set ? col(skin.palette.outline) : douniInkColor();
+            const auto headState = g.Save();
+            g.TranslateTransform(head.x, head.y);
+            g.ScaleTransform(EdgePeekDouniScale, EdgePeekDouniScale);
+            g.TranslateTransform(-586, -262);
+            const float anger = physics.angerIntensity.value;
+            drawV2UnifiedHeadAndEars(g, 0, 0, cream, taupe, ink, 10.8f, anger);
+            if (physics.hairGrowth.isBald()) drawBaldScalp(g, {607, 274}, 3.5f, 2.7f);
+            drawV2BobaEye(g, {518, 262}, 47.5f, true, gaze.x, gaze.y, closure, 0, 0, 0, anger, cream, ink, 10.8f);
+            drawV2BobaEye(g, {652, 274}, 46.5f, false, gaze.x, gaze.y, closure, 0, 0, 0, anger, cream, ink, 10.8f);
+            g.Restore(headState);
+        } else {
+            if (settings.whiteOutline) {
+                drawEarsLayer(g, head, physics, skin, true);
+                drawUnifiedSilhouette(g, seat.x, seat.y, head, 0, physics, skin, true);
+            }
+            drawEarsLayer(g, head, physics, skin);
+            drawUnifiedSilhouette(g, seat.x, seat.y, head, 0, physics, skin);
+            drawHeadFeatures(g, head, physics, settings.eyeTheme, skin, 0, 0, settings.overrideSkinIris);
+            if (!skin.decorations.empty()) {
+                drawDecorations(g, seat.x, seat.y, head, physics, skin, nullptr, nullptr,
+                                anchorBit(SkinAnchorPoint::Face) | anchorBit(SkinAnchorPoint::HeadTop));
+            }
+        }
+        if (physics.musicIntensity > 0.01f) {
+            drawMusicHeadphones(g, head, physics, settings.eyeTheme, skin);
+        }
+        g.Restore(state);
+    }
 
     static void drawMusicHeadphones(Gdiplus::Graphics& g, Pt center, const CatPhysics& physics, EyeColorTheme eyeTheme, const SkinSpec& skin) {
         using namespace Gdiplus;
