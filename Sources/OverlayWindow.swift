@@ -292,6 +292,37 @@ final class CatCanvasView: NSView {
     private let toastHold: Double = 4.2
     private let toastFadeOut: Double = 0.4
     var toastActive: Bool { toastText != nil }
+    var onTimerClockClick: ((Int) -> Void)?
+    private var timerClockBreak = false
+    private var timerClockPaused = false
+    private var timerClockBounds: CGRect?
+    private var timerAlarmStarted: TimeInterval?
+    private var timerClockWasShaking = false
+    private var timerClockText = ""
+    private var timerClockSeconds: Int?
+
+    func updateTimerClock(seconds: Int?, isBreak: Bool, paused: Bool, ringing: Bool) {
+        let wasRinging = timerAlarmStarted != nil
+        guard seconds != timerClockSeconds || paused != timerClockPaused ||
+            isBreak != timerClockBreak || ringing != wasRinging else { return }
+        if seconds != timerClockSeconds {
+            timerClockText = seconds.map(FocusTimer.clockText) ?? ""
+        }
+        timerClockSeconds = seconds
+        timerClockBreak = isBreak
+        timerClockPaused = paused
+        if ringing != wasRinging { timerAlarmStarted = ringing ? FocusTimer.now() : nil }
+        needsDisplay = true
+    }
+
+    func timerClockNeedsAnimationFrame() -> Bool {
+        let elapsed = timerAlarmStarted.map { FocusTimer.now() - $0 } ?? -1
+        let shaking = CatRenderer.alarmShakeProgress(elapsed: elapsed) < 1
+        let needsFrame = shaking || timerClockWasShaking
+        timerClockWasShaking = shaking
+        return needsFrame
+    }
+
     var forceClickThroughForModal = false
 
     var isDraggingOrResizing: Bool { isDragging || isRotating || activeResizeCorner >= 0 }
@@ -357,10 +388,7 @@ final class CatCanvasView: NSView {
                 ctx.draw(fgImage, in: CGRect(origin: .zero, size: CatPhysics.canvasSize))
                 ctx.restoreGState()
                 CatRenderer.drawOverlays(in: ctx, showPermissionPill: showPill, permissionPillText: pillText)
-                CatRenderer.drawHairCream(in: ctx, physics: physics)
-                if toastActive, let text = toastText {
-                    drawToastPill(in: ctx, text: text, alpha: toastProgress)
-                }
+                drawTimerAndToast(in: ctx, settings: settings)
                 lastDrawnPose = currentPose
                 ctx.restoreGState()
                 return
@@ -369,14 +397,35 @@ final class CatCanvasView: NSView {
 
         cachedForegroundImage = nil
         cachedForegroundPose = nil
-        CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: showPill,
-                         permissionPillText: pillText)
+        var clockGrip: CGPoint?
+        CatRenderer.draw(in: ctx, physics: physics, showPermissionPill: showPill, permissionPillText: pillText,
+                         clockGrip: timerClockSeconds.map { _ in { clockGrip = $0 } })
+        drawTimerAndToast(in: ctx, settings: settings, mouth: clockGrip)
+        lastDrawnPose = currentPose
+        ctx.restoreGState()
+    }
+
+    private func drawTimerAndToast(in ctx: CGContext, settings: CatSettings, mouth: CGPoint? = nil) {
+        let oldBounds = timerClockBounds
+        timerClockBounds = nil
+        if let timerClockSeconds {
+            let alarmLabel = timerAlarmStarted != nil ? L("点击停止", "Click to stop", "Нажмите: стоп") : nil
+            let lift = physics.scruffDrag.value
+            let beagleStart = KuroRig.timerClockBeagleCarryStart
+            let style = settings.activeSkin.renderStyle
+            let carry = style == .beagle ? (lift - beagleStart) / (1 - beagleStart) : lift
+            let bounds = CatRenderer.drawTimerClock(in: ctx, seconds: timerClockSeconds,
+                                                     text: timerClockText, analogue: settings.timerAnalogue,
+                                                     keyboard: settings.activeKeyboardSkin, flipped: settings.flipHorizontal,
+                                                     rotationDeg: settings.rotationDeg, lift: carry, mouth: mouth, alarmLabel: alarmLabel,
+                                                     isBreak: timerClockBreak, paused: timerClockPaused, alarmElapsed: timerAlarmStarted.map { FocusTimer.now() - $0 })
+            timerClockBounds = bounds
+        }
+        if timerClockBounds != oldBounds { updateHoverAndClickThrough() }
         CatRenderer.drawHairCream(in: ctx, physics: physics)
         if toastActive, let text = toastText {
             drawToastPill(in: ctx, text: text, alpha: toastProgress)
         }
-        lastDrawnPose = currentPose
-        ctx.restoreGState()
     }
 
     private func renderForegroundBitmap(backingScale: CGFloat) -> CGImage? {
@@ -423,6 +472,13 @@ final class CatCanvasView: NSView {
         updateHoverAndClickThrough()
     }
 
+    private func hitsTimerClock(at point: CGPoint) -> Bool {
+        let settings = CatSettings.shared
+        guard timerClockSeconds != nil,
+              settings.isEditMode || !settings.fullClickThrough || NSEvent.modifierFlags.contains(.option) else { return false }
+        return timerClockBounds?.contains(point) == true
+    }
+
     /// Updates smart click-through, cursor shape, and head petting strokes.
     func updateHoverAndClickThrough() {
         guard let win = window else { return }
@@ -455,6 +511,13 @@ final class CatCanvasView: NSView {
         }
         lastHoverWasInside = true
 
+        if hitsTimerClock(at: pt) {
+            lastHoverCanvasPt = nil
+            physics.updateTailHover(canvasPoint: nil)
+            win.ignoresMouseEvents = false
+            setCursorIfNeeded(.pointingHand)
+            return
+        }
         if CatSettings.shared.isEditMode {
             let editHit = CatRenderer.hitTestEditOverlay(point: pt)
             let shouldIgnore = (editHit < 0)
@@ -537,9 +600,22 @@ final class CatCanvasView: NSView {
         onUserInteraction?()
         pendingDoubleClickToggle = false
         guard let win = window else { return }
+        if let point = canvasPoint(fromScreenPoint: win.convertPoint(toScreen: event.locationInWindow)) {
+            if !CatSettings.shared.isEditMode, CatRenderer.creamRect.contains(point),
+               (!CatSettings.shared.fullClickThrough || event.modifierFlags.contains(.option)),
+               physics.hairGrowth.applyCream() {
+                needsDisplay = true
+                updateHoverAndClickThrough()
+                return
+            }
+            if hitsTimerClock(at: point) {
+                onTimerClockClick?(event.clickCount)
+                return
+            }
+        }
+
         let screenPt = NSEvent.mouseLocation
         let showPill = InputEngine.shared.status.needsAttention
-
         if let pt = canvasPoint(fromScreenPoint: screenPt) {
             if CatSettings.shared.isEditMode {
                 let hit = CatRenderer.hitTestEditOverlay(point: pt)
@@ -575,14 +651,6 @@ final class CatCanvasView: NSView {
                     dismissEditBox()
                     return
                 }
-            }
-
-            if !CatSettings.shared.isEditMode, physics.hairGrowth.isBald, CatRenderer.creamRect.contains(pt),
-               (!CatSettings.shared.fullClickThrough || event.modifierFlags.contains(.option)),
-               physics.hairGrowth.applyCream() {
-                needsDisplay = true
-                updateHoverAndClickThrough()
-                return
             }
 
             let catPt = CatRenderer.canvasPointToCatSpace(pt, flipped: CatSettings.shared.flipHorizontal, rotationDeg: CatSettings.shared.rotationDeg)
