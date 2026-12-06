@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace kuro_update {
@@ -329,8 +330,12 @@ private:
 
 // MARK: - GitHub release metadata
 
-/// "v1.5.4" / "1.5.4" / "v1.5" — digits and dots only, so it is safe to splice into a URL path.
-inline bool isSafeVersionTag(const std::string& tag) {
+/// Numeric release tags may carry the literal "-shushu" edition suffix.
+inline bool isSafeVersionTag(std::string_view tag) {
+    constexpr std::string_view suffix = "-shushu";
+    if (tag.size() >= suffix.size() && tag.substr(tag.size() - suffix.size()) == suffix) {
+        tag.remove_suffix(suffix.size());
+    }
     if (tag.empty() || tag.size() > 24) return false;
     size_t i = (tag[0] == 'v' || tag[0] == 'V') ? 1 : 0;
     if (i >= tag.size() || !std::isdigit(static_cast<unsigned char>(tag[i]))) return false;

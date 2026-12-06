@@ -92,6 +92,10 @@ int main() {
     CHECK(!isSafeVersionTag("v1.2/../../evil"));
     CHECK(!isSafeVersionTag("v1.2?x=1"));
     CHECK(!isSafeVersionTag("v1.2.3-beta"));
+    CHECK(isSafeVersionTag("v1.7.3-shushu"));
+    CHECK(isSafeVersionTag("v1.7.4-shushu"));
+    CHECK(!isSafeVersionTag("v1.7.4-shushu/../other"));
+    CHECK(!isSafeVersionTag("v1.7.4-shushu\n"));
     CHECK(!isSafeVersionTag("v1.2.3.4.5"));
 
     // Update endpoints and release parsing
@@ -132,6 +136,16 @@ int main() {
     {
         std::string deep(200, '[');
         CHECK(!parseGitHubRelease(deep, "x").ok); // nesting limit
+    }
+
+    {
+        std::string body = kRelease;
+        const std::string tagField = R"("tag_name": "v1.5.3")";
+        body.replace(body.find(tagField), tagField.size(), R"("tag_name": "v1.7.4-shushu")");
+        const auto release = parseGitHubRelease(body, "KuroCat-macOS-universal.zip");
+        CHECK(release.verifiable);
+        CHECK(release.pageUrl == "https://github.com/huangian98/KuroCat/releases/tag/v1.7.4-shushu");
+        CHECK(release.githubPath == "/huangian98/KuroCat/releases/download/v1.7.4-shushu/KuroCat-macOS-universal.zip");
     }
 
     // Digest comparison

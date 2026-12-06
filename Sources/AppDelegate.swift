@@ -121,7 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lastAnnouncedHour: Int = -1
 
     private var currentAppVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.7.3"
+        (Bundle.main.object(forInfoDictionaryKey: "KuroCatReleaseVersion") as? String)
+            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            ?? "1.7.4"
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -298,11 +300,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return false
     }
 
-    /// Reads CFBundleShortVersionString straight from disk (Bundle(url:) may return cached info).
+    /// Reads the release version straight from disk (Bundle(url:) may return cached info).
     private static func shortVersion(ofAppAt url: URL) -> String? {
         let plistURL = url.appendingPathComponent("Contents/Info.plist")
         guard let dict = NSDictionary(contentsOf: plistURL) as? [String: Any] else { return nil }
-        return dict["CFBundleShortVersionString"] as? String
+        return (dict["KuroCatReleaseVersion"] as? String) ?? (dict["CFBundleShortVersionString"] as? String)
     }
 
     /// A newer KuroCat.app that is already on disk (e.g. downloaded to ~/Downloads but never
@@ -2082,10 +2084,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return truncated ? (joined + "…") : joined
     }
 
-    /// "v1.5.4" / "1.5.4" — digits and dots only, so it is safe to splice into a URL path.
+    /// Numeric release tags may carry the literal "-shushu" edition suffix.
     private static func isSafeVersionTag(_ tag: String) -> Bool {
-        guard tag.count <= 24 else { return false }
-        return tag.range(of: #"^[vV]?[0-9]+(\.[0-9]+){1,3}$"#, options: .regularExpression) != nil
+        let numericLength = tag.hasSuffix("-shushu") ? tag.count - "-shushu".count : tag.count
+        guard numericLength <= 24 else { return false }
+        return tag.range(of: #"\A[vV]?[0-9]+(\.[0-9]+){1,3}(-shushu)?\z"#, options: .regularExpression) != nil
     }
 
     private static func isLowerHex64(_ s: String) -> Bool {

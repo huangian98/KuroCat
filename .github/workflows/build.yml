@@ -102,17 +102,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify Resources/Info.plist version matches Git tag
+      - name: Verify application release version matches Git tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG_VER="${GITHUB_REF_NAME#v}"
           PLIST_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
-          if [ "$PLIST_VER" != "$TAG_VER" ]; then
-            echo "::error::Resources/Info.plist CFBundleShortVersionString ($PLIST_VER) does not match Git tag ($GITHUB_REF_NAME)."
-            echo "Please update CFBundleShortVersionString (and CFBundleVersion) in Resources/Info.plist before tagging."
+          RELEASE_VER="$(/usr/libexec/PlistBuddy -c 'Print :KuroCatReleaseVersion' Resources/Info.plist 2>/dev/null || printf '%s' "$PLIST_VER")"
+          if [ "$RELEASE_VER" != "$TAG_VER" ] || [ "$PLIST_VER" != "${TAG_VER%-shushu}" ]; then
+            echo "::error::Bundle version ($PLIST_VER) and release version ($RELEASE_VER) do not match Git tag ($GITHUB_REF_NAME)."
             exit 1
           fi
-          echo "Verified Resources/Info.plist version ($PLIST_VER) matches tag $GITHUB_REF_NAME."
+          echo "Verified release version $RELEASE_VER and bundle version $PLIST_VER."
 
       - name: Check coat artwork and native action regressions
         run: bash scripts/check-skins.sh
@@ -229,6 +229,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - name: Check out release notes
+        if: endsWith(github.ref_name, '-shushu')
+        uses: actions/checkout@v4
+
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
@@ -241,10 +245,14 @@ jobs:
           mv dist/KuroCat.exe dist/KuroCat-Windows-x64.exe
           (cd dist && zip -q KuroCat-Windows-x64.zip KuroCat-Windows-x64.exe)
 
-      - name: Publish GitHub Release
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: ${{ github.ref_name }}
+          draft: ${{ endsWith(github.ref_name, '-shushu') }}
+          body_path: ${{ endsWith(github.ref_name, '-shushu') && 'Resources/ReleaseNotes.md' || '' }}
+          generate_release_notes: ${{ !endsWith(github.ref_name, '-shushu') }}
+          fail_on_unmatched_files: true
           files: |
             dist/KuroCat-macOS-universal.zip
             dist/KuroCat-Windows-x64.exe
