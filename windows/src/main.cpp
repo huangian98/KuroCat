@@ -99,11 +99,8 @@ constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray ow
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
 constexpr double FRAME_INTERVAL = 1.0 / 60.0;
-// Release page shown when an update cannot be installed automatically. The in-app updater only
-// installs an exe whose SHA-256 matches the digest GitHub publishes for the release asset
-// (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
-constexpr const wchar_t* UPDATE_PAGE_URL = L"https://github.com/chanke17/KuroCat/releases/latest";
-constexpr const wchar_t* UPDATE_MIRROR_PAGE_URL = L"https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
+// Release page for manual downloads.
+constexpr const wchar_t* UPDATE_PAGE_URL = L"https://github.com/huangian98/KuroCat/releases";
 constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Windows-x64.exe";
 constexpr size_t UPDATE_MAX_DOWNLOAD_BYTES = 256u * 1024u * 1024u;
 constexpr UINT WM_TRAYICON = WM_APP + 1;
@@ -198,12 +195,9 @@ struct UpdateCheckResult {
     bool hasUpdate = false;
     std::wstring latestTag;
     std::wstring releaseUrl;
-    std::wstring notesZh;
-    std::wstring notesEn;
     std::wstring notes;
     std::string sha256;     // GitHub-published SHA-256 of UPDATE_ASSET_NAME; empty = notify only
     std::string githubPath; // path on github.com
-    std::string mirrorPath; // path on the WorkBuddy mirror
 };
 
 struct UpdateDownloadResult {
@@ -365,7 +359,6 @@ struct AppState {
     std::wstring availableUpdateUrl;
     std::string availableUpdateSha256; // empty = no GitHub digest, open the download page instead of installing
     std::string availableUpdateGithubPath;
-    std::string availableUpdateMirrorPath;
     bool isUpdating = false;
     bool isManualUpdateCheck = false;
     HWND updateWnd = nullptr;
@@ -601,111 +594,6 @@ std::wstring localizedSkinName(int lang, const SkinSpec& skin) {
 
 // MARK: - Auto Update Checker (GitHub Releases via WinHTTP)
 
-inline void appendUtf8CodePoint(std::string& out, unsigned int cp) {
-    if (cp <= 0x7Fu) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7FFu) {
-        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp <= 0xFFFFu) {
-        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp <= 0x10FFFFu) {
-        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    }
-}
-
-inline bool parseHex4(const std::string& s, size_t pos, unsigned int& val) {
-    if (pos + 4 > s.size()) return false;
-    unsigned int acc = 0;
-    for (size_t i = 0; i < 4; ++i) {
-        char c = s[pos + i];
-        acc <<= 4;
-        if (c >= '0' && c <= '9') acc |= static_cast<unsigned int>(c - '0');
-        else if (c >= 'a' && c <= 'f') acc |= static_cast<unsigned int>(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') acc |= static_cast<unsigned int>(c - 'A' + 10);
-        else return false;
-    }
-    val = acc;
-    return true;
-}
-
-std::string extractJsonStringField(const std::string& json, const char* fieldName) {
-    std::string key = std::string("\"") + fieldName + "\"";
-    auto isWs = [](char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
-    };
-    size_t searchPos = 0;
-    while (true) {
-        size_t pos = json.find(key, searchPos);
-        if (pos == std::string::npos) return "";
-        searchPos = pos + key.size();
-        size_t i = searchPos;
-        while (i < json.size() && isWs(json[i])) ++i;
-        if (i >= json.size() || json[i] != ':') continue;
-        ++i;
-        while (i < json.size() && isWs(json[i])) ++i;
-        if (i >= json.size() || json[i] != '"') return "";
-        ++i;
-
-        std::string out;
-        while (i < json.size()) {
-            char c = json[i++];
-            if (c == '"') return out;
-            if (c == '\\') {
-                if (i >= json.size()) break;
-                char esc = json[i++];
-                switch (esc) {
-                    case '"': out.push_back('"'); break;
-                    case '\\': out.push_back('\\'); break;
-                    case '/': out.push_back('/'); break;
-                    case 'b': out.push_back('\b'); break;
-                    case 'f': out.push_back('\f'); break;
-                    case 'n': out.push_back('\n'); break;
-                    case 'r': out.push_back('\r'); break;
-                    case 't': out.push_back('\t'); break;
-                    case 'u': {
-                        unsigned int u1 = 0;
-                        if (parseHex4(json, i, u1)) {
-                            i += 4;
-                            if (u1 >= 0xD800u && u1 <= 0xDBFFu &&
-                                i + 6 <= json.size() && json[i] == '\\' && json[i + 1] == 'u') {
-                                unsigned int u2 = 0;
-                                if (parseHex4(json, i + 2, u2) && u2 >= 0xDC00u && u2 <= 0xDFFFu) {
-                                    i += 6;
-                                    unsigned int cp = 0x10000u + (((u1 - 0xD800u) << 10) | (u2 - 0xDC00u));
-                                    appendUtf8CodePoint(out, cp);
-                                    break;
-                                }
-                            }
-                            appendUtf8CodePoint(out, u1);
-                        }
-                        break;
-                    }
-                    default:
-                        out.push_back(esc);
-                        break;
-                }
-            } else {
-                out.push_back(c);
-            }
-        }
-        return out;
-    }
-}
-
-std::string extractFirstJsonStringField(const std::string& json, std::initializer_list<const char*> keys) {
-    for (const char* k : keys) {
-        std::string v = extractJsonStringField(json, k);
-        if (!v.empty()) return v;
-    }
-    return "";
-}
-
 std::wstring formatReleaseNotes(const std::wstring& raw) {
     if (raw.empty()) return L"";
     std::wstring norm;
@@ -804,51 +692,7 @@ std::wstring currentExePath() {
     return std::wstring(buf, len);
 }
 
-std::string extractVersionFromHtml(const std::string& html) {
-    auto parseVerAt = [&](size_t pos) -> std::string {
-        if (pos >= html.size() || (html[pos] != 'v' && html[pos] != 'V')) return "";
-        size_t i = pos + 1;
-        int dots = 0;
-        std::string ver = "v";
-        while (i < html.size()) {
-            char c = html[i];
-            if (c >= '0' && c <= '9') {
-                ver.push_back(c);
-            } else if (c == '.') {
-                dots++;
-                ver.push_back(c);
-            } else {
-                break;
-            }
-            i++;
-        }
-        return (dots >= 2 && ver.size() > 5) ? ver : "";
-    };
-
-    const char* marker = "\xE5\xB7\xB2\xE5\x8F\x91\xE5\xB8\x83"; // "已发布" in UTF-8
-    size_t mPos = html.find(marker);
-    if (mPos != std::string::npos) {
-        size_t searchStart = (mPos > 32) ? (mPos - 32) : 0;
-        for (size_t i = mPos; i > searchStart; --i) {
-            if (html[i - 1] == 'v' || html[i - 1] == 'V') {
-                std::string v = parseVerAt(i - 1);
-                if (!v.empty()) return v;
-            }
-        }
-    }
-
-    const char* verPrefix = "\xE7\x89\x88\xE6\x9C\xAC "; // "版本 " in UTF-8
-    size_t vPos = html.find(verPrefix);
-    if (vPos != std::string::npos) {
-        std::string v = parseVerAt(vPos + 7);
-        if (!v.empty()) return v;
-    }
-    return "";
-}
-
-/// GET over HTTPS on an existing connection. Returns "" on any non-2xx status or when the body
-/// exceeds UPDATE_MAX_DOWNLOAD_BYTES. WinHTTP follows HTTPS->HTTPS redirects by default (GitHub
-/// release downloads redirect to release-assets.githubusercontent.com) and refuses HTTPS->HTTP.
+/// HTTPS GET with a response size limit. WinHTTP permits HTTPS redirects to GitHub asset storage.
 std::string fetchHttpsPath(HINTERNET hConnect, const std::wstring& path, bool acceptGitHubJson = false) {
     std::string body;
     HINTERNET hRequest = WinHttpOpenRequest(hConnect, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
@@ -938,57 +782,20 @@ DWORD WINAPI updateCheckThreadProc(LPVOID param) {
     HINTERNET hSession = openWinHttpSession(ua);
     if (hSession) {
         WinHttpSetTimeouts(hSession, 8000, 8000, 8000, 8000);
-        // Release notes are display-only text from the mirror's version.json (they never decide what
-        // gets installed), so they are shown whichever source supplied the version below.
-        std::string mirrorBody;
-        HINTERNET hMirror = WinHttpConnect(hSession, utf8ToWide(kuro_update::MIRROR_HOST).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-        if (hMirror) {
-            mirrorBody = fetchHttpsPath(hMirror, L"/version.json?sharecode=JVAABIVZ7L");
-            res->notesZh = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog_zh", "notes_zh" }));
-            res->notesEn = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog_en", "notes_en" }));
-            res->notes = utf8ToWide(extractFirstJsonStringField(mirrorBody, { "changelog", "notes", "release_notes", "body" }));
-        }
-        // 1) GitHub Releases: version + the SHA-256 digest GitHub computed for our asset.
         if (HINTERNET hConnect = WinHttpConnect(hSession, utf8ToWide(kuro_update::GITHUB_API_HOST).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0)) {
-            std::string body = fetchHttpsPath(hConnect, utf8ToWide(kuro_update::GITHUB_API_LATEST_PATH), true);
-            kuro_update::ReleaseAsset rel = kuro_update::parseGitHubRelease(body, UPDATE_ASSET_NAME);
-            if (rel.ok) {
-                res->ok = true;
-                res->latestTag = utf8ToWide(rel.tag);
-                res->releaseUrl = utf8ToWide(rel.pageUrl);
-                // Notes in the mirror's version.json may describe a different release than GitHub's latest.
-                if (extractJsonStringField(mirrorBody, "tag_name") != rel.tag) {
-                    res->notesZh.clear();
-                    res->notesEn.clear();
-                    res->notes.clear();
-                }
-                res->hasUpdate = isSemVerNewer(res->latestTag, APP_VERSION);
-                if (rel.verifiable) {
-                    res->sha256 = rel.sha256;
-                    res->githubPath = rel.githubPath;
-                    res->mirrorPath = rel.mirrorPath;
-                }
-            }
+            const auto release = kuro_update::parseGitHubRelease(
+                fetchHttpsPath(hConnect, utf8ToWide(kuro_update::GITHUB_API_LATEST_PATH), true), UPDATE_ASSET_NAME);
             WinHttpCloseHandle(hConnect);
-        }
-        // 2) GitHub unreachable (common in mainland China): the mirror may still tell us a newer
-        //    version exists, but without a GitHub digest we only offer the download page.
-        if (!res->ok && hMirror) {
-            std::string tag = extractJsonStringField(mirrorBody, "tag_name");
-            if (tag.empty()) {
-                tag = extractVersionFromHtml(fetchHttpsPath(hMirror, L"/?sharecode=JVAABIVZ7L"));
-                res->notesZh.clear();
-                res->notesEn.clear();
-                res->notes.clear();
-            }
-            if (kuro_update::isSafeVersionTag(tag)) {
+            if (release.ok) {
                 res->ok = true;
-                res->latestTag = utf8ToWide(tag);
-                res->releaseUrl = UPDATE_MIRROR_PAGE_URL;
+                res->latestTag = utf8ToWide(release.tag);
+                res->releaseUrl = utf8ToWide(release.pageUrl);
+                res->notes = utf8ToWide(release.notes);
                 res->hasUpdate = isSemVerNewer(res->latestTag, APP_VERSION);
+                res->sha256 = release.sha256;
+                res->githubPath = release.githubPath;
             }
         }
-        if (hMirror) WinHttpCloseHandle(hMirror);
         WinHttpCloseHandle(hSession);
     }
 
@@ -1039,17 +846,13 @@ struct UpdateDownloadThreadParams {
     HWND notifyHwnd;
     std::string expectedSha256;
     std::string githubPath;
-    std::string mirrorPath;
 };
 
 DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
     auto* p = static_cast<UpdateDownloadThreadParams*>(param);
     HWND notifyHwnd = p->notifyHwnd;
     const std::string expectedSha = p->expectedSha256;
-    const std::pair<const char*, std::string> sources[] = {
-        { kuro_update::GITHUB_HOST, p->githubPath },
-        { kuro_update::MIRROR_HOST, p->mirrorPath },
-    };
+    const std::string githubPath = p->githubPath;
     delete p;
     auto* res = new UpdateDownloadResult();
     std::string exeBytes;
@@ -1058,19 +861,13 @@ DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
     HINTERNET hSession = openWinHttpSession(ua);
     if (hSession) {
         WinHttpSetTimeouts(hSession, 10000, 10000, 30000, 60000);
-        // Try GitHub first, then the mirror; accept whichever download matches GitHub's SHA-256.
-        for (const auto& src : sources) {
-            if (src.second.empty()) continue;
-            HINTERNET hConnect = WinHttpConnect(hSession, utf8ToWide(src.first).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-            if (!hConnect) continue;
-            std::string bytes = fetchHttpsPath(hConnect, utf8ToWide(src.second));
+        if (HINTERNET hConnect = WinHttpConnect(hSession, utf8ToWide(kuro_update::GITHUB_HOST).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0)) {
+            std::string bytes = fetchHttpsPath(hConnect, utf8ToWide(githubPath));
             WinHttpCloseHandle(hConnect);
             if (!bytes.empty() && kuro_update::digestsMatch(kuro_update::sha256Hex(bytes), expectedSha)) {
                 exeBytes.swap(bytes);
-                break;
-            }
-            if (!bytes.empty()) {
-                OutputDebugStringW((L"[KuroCat] Update from " + utf8ToWide(src.first) + L" rejected: SHA-256 mismatch\n").c_str());
+            } else if (!bytes.empty()) {
+                OutputDebugStringW(L"[KuroCat] Update rejected: SHA-256 mismatch\n");
             }
         }
         WinHttpCloseHandle(hSession);
@@ -1120,7 +917,7 @@ void startInAppUpdate(AppState& app) {
     }
     app.isUpdating = true;
     auto* params = new UpdateDownloadThreadParams{
-        app.menuOwnerHwnd, app.availableUpdateSha256, app.availableUpdateGithubPath, app.availableUpdateMirrorPath };
+        app.menuOwnerHwnd, app.availableUpdateSha256, app.availableUpdateGithubPath };
     HANDLE hThread = CreateThread(nullptr, 0, updateDownloadThreadProc, params, 0, nullptr);
     if (hThread) {
         CloseHandle(hThread);
@@ -5429,14 +5226,9 @@ void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
         app.availableUpdateUrl = res.releaseUrl;
         app.availableUpdateSha256 = res.sha256;
         app.availableUpdateGithubPath = res.githubPath;
-        app.availableUpdateMirrorPath = res.mirrorPath;
         if (!res.manual && app.settings.suppressAutoUpdatePrompt) return;
 
-        // No Russian notes are published; Russian falls back to the English notes.
-        std::wstring rawNotes = (lang != UI_LANG_ZH)
-            ? (!res.notesEn.empty() ? res.notesEn : (!res.notes.empty() ? res.notes : res.notesZh))
-            : (!res.notesZh.empty() ? res.notesZh : (!res.notes.empty() ? res.notes : res.notesEn));
-        std::wstring releaseNotes = formatReleaseNotes(rawNotes);
+        std::wstring releaseNotes = formatReleaseNotes(res.notes);
         std::wstring notesBlock;
         if (!releaseNotes.empty()) {
             notesBlock = (pickLang(lang, L"\n\n\u66F4\u65B0\u5185\u5BB9\uFF1A\n", L"\n\nWhat's New:\n", L"\n\nЧто нового:\n")) + releaseNotes;
@@ -5467,7 +5259,7 @@ void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
                 + L"\n\n\u70B9\u51FB\u300C\u7ACB\u5373\u66F4\u65B0\u300D\u5C06\u81EA\u52A8\u4E0B\u8F7D\u5E76\u66F4\u65B0\u91CD\u542F\uFF1B\n\u70B9\u51FB\u300C\u6682\u4E0D\u66F4\u65B0\u300D\u540E\u7EED\u5C06\u4E0D\u518D\u81EA\u52A8\u5F39\u7A97\u63D0\u9192\uFF08\u968F\u65F6\u53EF\u5728\u53F3\u952E\u83DC\u5355\u70B9\u51FB\u300C\u68C0\u67E5\u66F4\u65B0\u300D\uFF09\u3002");
         const bool canAutoInstall = kuro_update::isLowerHex64(res.sha256);
         if (!canAutoInstall) {
-            // GitHub (the source of the checksum) was unreachable: offer the download page only.
+            // Without a GitHub asset checksum, offer the download page.
             body += pickLang(lang, L"\n\n\u6682\u65F6\u65E0\u6CD5\u8FDE\u63A5 GitHub \u6821\u9A8C\u66F4\u65B0\u5305\uFF0C\u4E0D\u80FD\u81EA\u52A8\u5B89\u88C5\uFF1B\u70B9\u51FB\u300C\u7ACB\u5373\u66F4\u65B0\u300D\u5C06\u6253\u5F00\u4E0B\u8F7D\u9875\u3002",
                  L"\n\nAutomatic install is unavailable right now because the update could not be verified against GitHub. \"Update Now\" will open the download page instead.", L"\n\nСейчас не удаётся проверить обновление через GitHub, поэтому автоматическая установка недоступна. «Обновить сейчас» откроет страницу загрузки.");
         }
@@ -5494,7 +5286,7 @@ void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
             std::wstring title = pickLang(lang, L"KuroCat \u68C0\u67E5\u66F4\u65B0", L"KuroCat Check for Updates", L"KuroCat: проверка обновлений");
             std::wstring heading = pickLang(lang, L"\u65E0\u6CD5\u8FDE\u63A5\u5230\u66F4\u65B0\u670D\u52A1\u5668", L"Unable to check for updates", L"Не удалось проверить обновления");
             std::wstring body = pickLang(lang, L"\u65E0\u6CD5\u8FDE\u63A5\u5230\u66F4\u65B0\u670D\u52A1\u5668\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u6216\u68C0\u67E5\u7F51\u7EDC\u3002",
-                 L"Could not reach the update server. Please check your network connection and try again later.", L"Не удалось связаться с сервером обновлений. Проверьте подключение к сети и попробуйте позже.");
+                 L"Could not load a published release from GitHub. Please try again later.", L"Не удалось загрузить опубликованный выпуск с GitHub. Попробуйте позже.");
             showUpdateResultWindow(
                 app, UpdateDialogKind::CheckFailed, title, heading, body, true, true,
                 UPDATE_PAGE_URL,

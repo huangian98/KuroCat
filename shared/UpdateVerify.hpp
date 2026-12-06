@@ -2,16 +2,11 @@
 //
 // Trust model
 // -----------
-// * The ONLY source of truth for "which bytes are a real KuroCat release" is the GitHub Release
-//   of chanke17/KuroCat. Every release asset there carries a SHA-256 digest computed by GitHub
-//   ("digest": "sha256:<hex>") in the REST API response of /repos/chanke17/KuroCat/releases/latest.
-// * The binary itself may be fetched from GitHub or from the WorkBuddy mirror (faster in mainland
-//   China), but it is only installed when its SHA-256 matches the digest GitHub reported.
-// * If the digest cannot be obtained (GitHub API unreachable, old release without digests), the
-//   app may still TELL the user a new version exists, but it never installs anything by itself —
-//   it only opens the download page.
+// * The GitHub releases in huangian98/KuroCat supply the version, release notes and SHA-256.
+// * Install only when the asset matches the digest reported by GitHub.
+// * When a release has no verifiable asset, offer its page for manual download.
 //
-// The macOS port implements the same rules in Swift (Sources/AppDelegate.swift) with CryptoKit.
+//// The macOS port implements the same rules in Swift (Sources/AppDelegate.swift) with CryptoKit.
 // Header-only, no dependencies, C++17.
 #pragma once
 
@@ -25,13 +20,11 @@
 
 namespace kuro_update {
 
-constexpr const char* GITHUB_OWNER_REPO = "chanke17/KuroCat";
+constexpr const char* GITHUB_OWNER_REPO = "huangian98/KuroCat";
 constexpr const char* GITHUB_API_HOST = "api.github.com";
-constexpr const char* GITHUB_API_LATEST_PATH = "/repos/chanke17/KuroCat/releases/latest";
+constexpr const char* GITHUB_API_LATEST_PATH = "/repos/huangian98/KuroCat/releases/latest";
 constexpr const char* GITHUB_HOST = "github.com";
-constexpr const char* GITHUB_RELEASES_PAGE = "https://github.com/chanke17/KuroCat/releases/latest";
-constexpr const char* MIRROR_HOST = "kurocat-download.app.workbuddy.host";
-constexpr const char* MIRROR_QUERY = "?sharecode=JVAABIVZ7L";
+constexpr const char* GITHUB_RELEASES_PAGE = "https://github.com/huangian98/KuroCat/releases";
 
 // MARK: - SHA-256 (FIPS 180-4)
 
@@ -362,14 +355,14 @@ inline bool isLowerHex64(const std::string& s) {
 struct ReleaseAsset {
     bool ok = false;          // tag is valid (we know a newer version may exist)
     bool verifiable = false;  // asset found AND GitHub published a SHA-256 for it
+    std::string notes;        // display-only release body
     std::string tag;          // e.g. "v1.5.4"
     std::string pageUrl;      // release page shown to the user
     std::string sha256;       // lowercase hex, 64 chars, only when verifiable
-    std::string githubPath;   // "/chanke17/KuroCat/releases/download/<tag>/<asset>" on github.com
-    std::string mirrorPath;   // "/downloads/<asset>?sharecode=..." on the WorkBuddy mirror
+    std::string githubPath;   // "/huangian98/KuroCat/releases/download/<tag>/<asset>" on github.com
 };
 
-/// Parses the body of GET https://api.github.com/repos/chanke17/KuroCat/releases/latest and picks
+/// Parses the body of GET https://api.github.com/repos/huangian98/KuroCat/releases/latest and picks
 /// the asset named exactly `assetName`. Download locations are built from constants + the
 /// validated tag; URLs inside the JSON are never followed.
 inline ReleaseAsset parseGitHubRelease(const std::string& body, const std::string& assetName) {
@@ -380,6 +373,7 @@ inline ReleaseAsset parseGitHubRelease(const std::string& body, const std::strin
     if (!isSafeVersionTag(tag)) return r;
     r.ok = true;
     r.tag = tag;
+    r.notes = root.getString("body");
     r.pageUrl = std::string("https://github.com/") + GITHUB_OWNER_REPO + "/releases/tag/" + tag;
 
     const JsonValue* assets = root.get("assets");
@@ -394,7 +388,6 @@ inline ReleaseAsset parseGitHubRelease(const std::string& body, const std::strin
         if (!isLowerHex64(hex)) break;
         r.sha256 = hex;
         r.githubPath = std::string("/") + GITHUB_OWNER_REPO + "/releases/download/" + tag + "/" + assetName;
-        r.mirrorPath = std::string("/downloads/") + assetName + MIRROR_QUERY;
         r.verifiable = true;
         break;
     }
