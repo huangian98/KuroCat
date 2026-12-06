@@ -4934,6 +4934,27 @@ enum CatRenderer {
         ctx.restoreGState()
     }
 
+    static func drawRevivePrompt(in ctx: CGContext, physics: CatPhysics) {
+        guard physics.isDizzy, !CatSettings.shared.isEditMode else { return }
+        let rect = CGRect(x: KuroRig.creamX, y: KuroRig.revivePromptY,
+                          width: KuroRig.creamWidth, height: KuroRig.revivePromptHeight)
+        let label = NSAttributedString(string: L("救救扣一", "press 1 to revive", "Нажмите 1, чтобы оживить"), attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ])
+
+        ctx.saveGState()
+        ctx.setFillColor(SkinColor.hex(0x292338).ns.cgColor)
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil))
+        ctx.fillPath()
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        let size = label.size()
+        label.draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
+        NSGraphicsContext.restoreGraphicsState()
+        ctx.restoreGState()
+    }
+
     private static func drawHeadFeatures(
         in ctx: CGContext,
         center: CGPoint,

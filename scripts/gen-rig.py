@@ -174,7 +174,7 @@ def main():
     desktop = json.loads((ROOT / 'shared/rig.json').read_text(encoding='utf-8'))
     edge_peek = [('edgePeek' + key[0].upper() + key[1:], value)
                  for key, value in desktop['edgePeek'].items()]
-    desktop_consts = consts + list(desktop['hairGrowth'].items()) + edge_peek
+    desktop_consts = consts + list(desktop['hairGrowth'].items()) + edge_peek + list(desktop['revivePrompt'].items())
     stale = []
     for path, make, insert in targets(workshop):
         text = path.read_text(encoding='utf-8')

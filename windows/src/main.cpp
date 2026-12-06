@@ -245,6 +245,8 @@ struct RenderedPoseSnapshot {
     int leftPawY10 = 0, rightPawY10 = 0, thirdPawY10 = 0;
     int breath100 = 0, blink100 = 0, sleep100 = 0;
     int tail10 = 0, purr100 = 0, happy100 = 0, anger100 = 0;
+    int dizzy100 = 0, dizzyFrame = 0;
+    bool isDizzy = false;
     int sparkleCount = 0, zzzCount = 0, noteCount = 0;
     int music100 = 0, musicPhase20 = 0, marquee20 = 0;
     int skinSwapMs = -1;
@@ -268,6 +270,7 @@ struct RenderedPoseSnapshot {
                leftPawY10 == o.leftPawY10 && rightPawY10 == o.rightPawY10 && thirdPawY10 == o.thirdPawY10 &&
                breath100 == o.breath100 && blink100 == o.blink100 && sleep100 == o.sleep100 &&
                tail10 == o.tail10 && purr100 == o.purr100 && happy100 == o.happy100 && anger100 == o.anger100 &&
+               dizzy100 == o.dizzy100 && dizzyFrame == o.dizzyFrame && isDizzy == o.isDizzy &&
                sparkleCount == o.sparkleCount && zzzCount == o.zzzCount && noteCount == o.noteCount &&
                music100 == o.music100 && musicPhase20 == o.musicPhase20 && marquee20 == o.marquee20 &&
                skinSwapMs == o.skinSwapMs;
@@ -6142,9 +6145,11 @@ void tickAndRender(AppState& app) {
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
         int pets = app.physics.totalPetSessions;
         HairGrowth hairGrowth = app.physics.hairGrowth;
+        const bool isDizzy = app.physics.isDizzy;
         app.physics = CatPhysics();
         app.physics.totalPetSessions = pets;
         app.physics.hairGrowth = hairGrowth;
+        app.physics.isDizzy = isDizzy;
     }
     app.physics.skinSwap.update(curSkin, dt, app.settings.skinSwapAnimation);
 
@@ -6273,6 +6278,9 @@ void tickAndRender(AppState& app) {
     curPose.purr100 = (int)std::lround(app.physics.petHeadIntensity * 100.0f);
     curPose.happy100 = (int)std::lround(app.physics.petBodyIntensity * 100.0f);
     curPose.anger100 = (int)std::lround(app.physics.angerIntensity.value * 100.0f);
+    curPose.isDizzy = app.physics.isDizzy;
+    curPose.dizzy100 = (int)std::lround(app.physics.dizzyIntensity.value * 100.0f);
+    if (curPose.isDizzy) curPose.dizzyFrame = (int)std::fmod(app.physics.dizzyPhase * 3.0f, 4096.0f);
     curPose.sparkleCount = (int)app.physics.sparkles.size();
     curPose.music100 = (int)std::lround(app.physics.musicIntensity * 100.0f);
     curPose.musicPhase20 = (app.physics.musicIntensity > 0.01f) ? (int)std::lround(app.physics.musicPhase * 20.0f) : 0;
@@ -6311,6 +6319,7 @@ void tickAndRender(AppState& app) {
                                                             alarmElapsed);
         }
         CatRenderer::drawHairCream(g, app.physics, app.settings);
+        CatRenderer::drawRevivePrompt(g, app.physics, app.settings);
         g.Flush(Gdiplus::FlushIntentionSync);
     }
     if (app.settings.obsCaptureMode == 2) {
@@ -6696,7 +6705,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 wr = catCanvasRect(hwnd);
                 int nx = app->dragStartWinOrigin.x + (cur.x - app->dragStartCursor.x);
                 int ny = app->dragStartWinOrigin.y + (cur.y - app->dragStartCursor.y);
-                app->physics.setEdgePeek((app->settings.isEditMode || app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+                app->physics.setEdgePeek((app->physics.isDizzy || app->settings.isEditMode || app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
                     : dockDragAtDisplayEdge(cur, wr, app->physics.edgePeek, nx, ny));
                 float stepDx = (float)(nx - wr.left);
                 float stepDy = (float)(ny - wr.top);

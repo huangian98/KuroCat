@@ -361,6 +361,19 @@ public:
         cairo_restore(cr);
     }
 
+    static void drawRevivePrompt(cairo_t* cr, const CatPhysics& physics, const CatSettings& settings) {
+        if (!physics.isDizzy || settings.isEditMode) return;
+        using namespace kurorig;
+        cairo_save(cr);
+        roundedRect(cr, CreamX, RevivePromptY, CreamWidth, RevivePromptHeight, 8);
+        cairo_set_source_rgb(cr, 0.161, 0.137, 0.220);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        const char* label = kuro_i18n::pick(settings.language, "救救扣一", "press 1 to revive", "Нажмите 1, чтобы оживить");
+        drawCenteredLabel(cr, label, 11, "Sans", CreamX + CreamWidth * 0.5, RevivePromptY + RevivePromptHeight * 0.5);
+        cairo_restore(cr);
+    }
+
     // True while draw() re-enters itself to paint the seated pose underneath a fading scruff-lift pose.
     static bool& seatedOnlyPass() { static bool v = false; return v; }
 

@@ -2973,6 +2973,7 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
         updateInputShape(app);
     }
     CatRenderer::drawHairCream(cr, app.physics, app.settings);
+    CatRenderer::drawRevivePrompt(cr, app.physics, app.settings);
     cairo_restore(cr);
     return FALSE;
 }
@@ -3194,7 +3195,7 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
         int nx = g_app->dragStartWinX + (int)std::round(evt->x_root - g_app->dragStartRootX);
         int ny = g_app->dragStartWinY + (int)std::round(evt->y_root - g_app->dragStartRootY);
         const auto previousEdge = g_app->physics.edgePeek;
-        g_app->physics.setEdgePeek((g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+        g_app->physics.setEdgePeek((g_app->physics.isDizzy || g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
             : dockDragAtDisplayEdge(*g_app, (int)evt->x_root, (int)evt->y_root, nx, ny));
         if (g_app->physics.edgePeek != previousEdge) {
             updateInputShape(*g_app);
@@ -3781,6 +3782,7 @@ static gboolean onFrameTick(gpointer) {
         || !nearEq(s_lastDrawn.blinkProg, ph.blinkProgress())
         || !nearEq(s_lastDrawn.earTwitch, ph.earTwitch.value)
         || !nearEq(s_lastDrawn.hunt, ph.huntIntensity.value)
+        || ph.isDizzy
         || !nearEq(s_lastDrawn.dizzy, ph.dizzyIntensity.value)
         || !nearEq(s_lastDrawn.anger, ph.angerIntensity.value)
         || !nearEq(s_lastDrawn.petHead, ph.petHeadIntensity)

@@ -722,9 +722,8 @@ final class CatPhysics {
     private(set) var scruffShakeDuration: CGFloat = 0
     private var scruffShakeDirection = CGVector.zero
     private var scruffShakeLastReversal: CGFloat = -100
-    private var scruffDizzyTimer: CGFloat = 0
     private var fastMouseDuration: CGFloat = 0
-    private var dizzyTimer: CGFloat = 0
+    private(set) var isDizzy = false
     private var fastTypeAccum: CGFloat = 0
     private var angerBurstTimer: CGFloat = 0
     private var angerCooldown: CGFloat = 0
@@ -910,6 +909,11 @@ final class CatPhysics {
     func triggerKeyDown(_ key: PhysicalKey, at timestamp: CFTimeInterval? = nil, badgeLabel: String? = nil,
                         allowPeekBadge: Bool = false) {
         let now = timestamp ?? CACurrentMediaTime()
+        if key == .k1 && isDizzy && !passwordFieldFocused {
+            isDizzy = false
+            fastMouseDuration = 0
+            scruffShakeDuration = 0
+        }
         let vk = key.visualKey
         keyGlow[vk] = 1.0
 
@@ -1056,7 +1060,7 @@ final class CatPhysics {
 
     /// Called by OverlayWindow when the user drags the cat window (triggers scruff-pickup posture when enabled!).
     func setDragging(_ dragging: Bool, dragDx: CGFloat = 0, dragDy: CGFloat = 0) {
-        let effectiveDragging = dragging && CatSettings.shared.enableDragAnimation
+        let effectiveDragging = dragging && CatSettings.shared.enableDragAnimation && (!isDizzy || isScruffDragging)
         let wasDragging = isScruffDragging
         isScruffDragging = effectiveDragging
         if effectiveDragging {
@@ -1075,7 +1079,6 @@ final class CatPhysics {
             scruffDragAccumX += dragDx
             scruffDragAccumY += dragDy
             sleepiness = 0
-            dizzyTimer = 0
             fastMouseDuration = 0
         } else {
             scruffDragDx = 0
@@ -1289,7 +1292,7 @@ final class CatPhysics {
         hadGamepad = gamepadConnected
         let lastAnyActivity = max(max(curLastKeyTime, curLastMouseMove), max(lastPetTime,lastGamepadActivity))
         let alwaysHunt = CatSettings.shared.alwaysHunt
-        let idleSeconds = !isBald && !alwaysHunt && lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
+        let idleSeconds = !isBald && !isDizzy && !alwaysHunt && lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
         if activeKeys.isEmpty && idleSeconds > 42 && !isYawning && !hasYawnedThisIdle {
             isYawning = true
             hasYawnedThisIdle = true
@@ -1337,15 +1340,13 @@ final class CatPhysics {
         // 2b. Fast Mouse Movement -> Hunting / Stalking Mode (dilated round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         let mouseSpeed = hypot(curMouseVel.dx, curMouseVel.dy)
-        if isBald {
+        if isBald || isDizzy {
             huntIntensity.target = 0
             fastMouseDuration = 0
-            dizzyTimer = 0
         } else if alwaysHunt {
             huntIntensity.target = 1
             fastMouseDuration = 0
-            dizzyTimer = 0
-        } else if !isScruffDragging && dizzyTimer <= 0 && mouseSpeed > 1500 && petHeadIntensity < 0.25 && petBodyIntensity < 0.25 {
+        } else if !isScruffDragging && edgePeek == nil && mouseSpeed > 1500 && petHeadIntensity < 0.25 && petBodyIntensity < 0.25 {
             // Only rapid mouse shaking/flicking triggers hunting dilation (ignore casual movement)
             let boost = min(1.0, (mouseSpeed - 1500) / 1800.0)
             huntIntensity.target = min(1.0, huntIntensity.target + (0.40 + boost * 1.25) * dt)
@@ -1357,19 +1358,18 @@ final class CatPhysics {
         huntIntensity.step(dt: dt, stiffness: 85, damping: 16)
         let hunt = max(0, min(1, huntIntensity.value))
 
-        if !isBald && !alwaysHunt && !isScruffDragging && dizzyTimer <= 0 && hunt > 0.42 {
+        if !isBald && !alwaysHunt && !isScruffDragging && !isDizzy && edgePeek == nil && hunt > 0.42 {
             fastMouseDuration += dt
             if fastMouseDuration >= 10.0 {
-                dizzyTimer = 6.0
+                isDizzy = true
                 fastMouseDuration = 0
                 huntIntensity.target = 0
                 sleepiness = 0
             }
-        } else if dizzyTimer <= 0 {
+        } else {
             fastMouseDuration = max(0, fastMouseDuration - dt * 1.5)
         }
-        if dizzyTimer > 0 {
-            dizzyTimer = max(0, dizzyTimer - dt)
+        if isDizzy && !isScruffDragging {
             dizzyIntensity.target = 1.0
             dizzyPhase += dt * 7.5
         } else if fastMouseDuration > 6.8 {
@@ -1383,8 +1383,8 @@ final class CatPhysics {
         dizzyIntensity.step(dt: dt, stiffness: 75, damping: 14)
         let dizzy = max(0, min(1, dizzyIntensity.value))
 
-        // Scruff shake dizzy (spiral eyes only; does not collapse onto keyboard)
-        if isScruffDragging && dt > 0 {
+        // Show spiral eyes while held, then collapse when the user sets the cat down.
+        if isScruffDragging && !isDizzy && dt > 0 {
             let speed = hypot(scruffDragDx, scruffDragDy) / max(dt, 1.0 / 120.0)
             if speed > 420 && hypot(scruffDragDx, scruffDragDy) > 3.5 {
                 let len = hypot(scruffDragDx, scruffDragDy)
@@ -1399,16 +1399,15 @@ final class CatPhysics {
                 scruffShakeDuration = max(0, scruffShakeDuration - dt * 0.45)
             }
             if scruffShakeDuration >= 1.2 {
-                scruffDizzyTimer = 2.5
+                isDizzy = true
                 scruffShakeDuration = 0.96
             }
         } else {
             scruffShakeDuration = 0
         }
-        scruffDizzyTimer = max(0, scruffDizzyTimer - dt)
-        scruffDizzyIntensity.target = scruffDizzyTimer > 0 ? 1.0 : 0.0
+        scruffDizzyIntensity.target = isDizzy && isScruffDragging ? 1.0 : 0.0
         scruffDizzyIntensity.step(dt: dt, stiffness: 75, damping: 14)
-        if scruffDizzyIntensity.value > 0.01 && dizzyTimer <= 0 && fastMouseDuration <= 6.8 {
+        if isDizzy && isScruffDragging {
             dizzyPhase += dt * 7.5
         }
 
@@ -1445,8 +1444,12 @@ final class CatPhysics {
         scruffTailSwing.step(dt: dt, stiffness: 58, damping: 5.2)
         let scruff = max(0, min(1, scruffDrag.value))
 
-        lieIntensity.target = (!isScruffDragging && dizzyTimer <= 0 && sleepiness > 0.65)
-            ? min(1.0, (sleepiness - 0.65) / 0.30) : 0.0
+        if isDizzy && activeSkin.renderStyle == .beagle {
+            lieIntensity.target = isScruffDragging ? 0 : 1
+        } else {
+            lieIntensity.target = (!isScruffDragging && !isDizzy && sleepiness > 0.65)
+                ? min(1.0, (sleepiness - 0.65) / 0.30) : 0.0
+        }
         lieIntensity.step(dt: dt, stiffness: 55, damping: 14)
         let lie = max(0, min(1, lieIntensity.value))
 
@@ -1454,7 +1457,7 @@ final class CatPhysics {
         // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
         if isBald {
             angerIntensity.target = 1
-        } else if !CatSettings.shared.enableAnger || isScruffDragging || dizzyTimer > 0 {
+        } else if !CatSettings.shared.enableAnger || isScruffDragging || isDizzy {
             fastTypeAccum = 0
             angerBurstTimer = 0
             angerCooldown = max(0, angerCooldown - dt)
@@ -1638,8 +1641,8 @@ final class CatPhysics {
         if usesDouniDesk {
             // Deliberate petting threshold for Douni; Beagle stays at desk showing Pose 2 happy blush on pet and curls to Pose 4 on sleep
             let wantsLoaf = isDouniSkin
-                ? (!isScruffDragging && scruff < 0.08 && dizzy < 0.15 && hunt < 0.22
-                    && (petHeadIntensity > 0.30 || isCurrentlyPetting || petBodyIntensity > 0.35 || sleepiness > 0.48))
+                ? (!isScruffDragging && scruff < 0.08 && (isDizzy || (dizzy < 0.15 && hunt < 0.22
+                    && (petHeadIntensity > 0.30 || isCurrentlyPetting || petBodyIntensity > 0.35 || sleepiness > 0.48))))
                 : (!isScruffDragging && scruff < 0.08 && (lieIntensity.value > 0.45 || sleepiness > 0.48))
             douniLoafBlend.target = wantsLoaf ? 1.0 : 0.0
             douniLoafBlend.step(dt: dt, stiffness: 52, damping: 13.5)
@@ -3053,6 +3056,8 @@ enum KuroRig {
     static let edgePeekHitWidth: CGFloat = 78.0
     static let edgePeekHitTop: CGFloat = 62.0
     static let edgePeekHitBottom: CGFloat = 180.0
+    static let revivePromptY: CGFloat = 52.0
+    static let revivePromptHeight: CGFloat = 22.0
 
     static let gamepadHitHalfWidth: CGFloat = 62.0
     static let gamepadHitTop: CGFloat = -28.0
