@@ -50,11 +50,8 @@ static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
 __attribute__((used)) static const char kVersionMarker[] = "KUROCAT_VERSION=" KUROCAT_VERSION_STR;
-// Release page shown when an update cannot be installed automatically. The in-app updater only
-// installs a tarball whose SHA-256 matches the digest GitHub publishes for the release asset
-// (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
-static constexpr const char* UPDATE_PAGE_URL = "https://github.com/chanke17/KuroCat/releases/latest";
-static constexpr const char* UPDATE_MIRROR_PAGE_URL = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L";
+// Release page for manual downloads.
+static constexpr const char* UPDATE_PAGE_URL = kuro_update::GITHUB_RELEASES_PAGE;
 #if defined(__aarch64__) || defined(_M_ARM64)
 static constexpr const char* UPDATE_ASSET_NAME = "KuroCat-Linux-arm64.tar.gz";
 #else
@@ -184,7 +181,6 @@ struct LinuxApp {
     std::string availableUpdateUrl;
     std::string availableUpdateSha256; // GitHub-published SHA-256 of UPDATE_ASSET_NAME; empty = notify only
     std::string availableUpdateGithubPath;
-    std::string availableUpdateMirrorPath;
     bool isUpdating = false;
     bool isCheckingUpdates = false;
     bool pendingManualUpdateCheck = false;
@@ -656,118 +652,10 @@ struct LinuxUpdateResult {
     bool hasUpdate = false;
     std::string latestTag;
     std::string releaseUrl;
-    std::string notesZh;
-    std::string notesEn;
     std::string notes;
     std::string sha256;
     std::string githubPath;
-    std::string mirrorPath;
 };
-
-static void appendUtf8CodePoint(std::string& out, unsigned int cp) {
-    if (cp <= 0x7Fu) {
-        out.push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7FFu) {
-        out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp <= 0xFFFFu) {
-        out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    } else if (cp <= 0x10FFFFu) {
-        out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-        out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-    }
-}
-
-static bool parseHex4(const std::string& s, size_t pos, unsigned int& val) {
-    if (pos + 4 > s.size()) return false;
-    unsigned int acc = 0;
-    for (size_t i = 0; i < 4; ++i) {
-        char c = s[pos + i];
-        acc <<= 4;
-        if (c >= '0' && c <= '9') acc |= static_cast<unsigned int>(c - '0');
-        else if (c >= 'a' && c <= 'f') acc |= static_cast<unsigned int>(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') acc |= static_cast<unsigned int>(c - 'A' + 10);
-        else return false;
-    }
-    val = acc;
-    return true;
-}
-
-static std::string extractJsonField(const std::string& json, const char* fieldName) {
-    std::string key = std::string("\"") + fieldName + "\"";
-    auto isWs = [](char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
-    };
-    size_t searchPos = 0;
-    while (true) {
-        size_t pos = json.find(key, searchPos);
-        if (pos == std::string::npos) return "";
-        searchPos = pos + key.size();
-        size_t i = searchPos;
-        while (i < json.size() && isWs(json[i])) ++i;
-        if (i >= json.size() || json[i] != ':') continue;
-        ++i;
-        while (i < json.size() && isWs(json[i])) ++i;
-        if (i >= json.size() || json[i] != '"') return "";
-        ++i;
-
-        std::string out;
-        while (i < json.size()) {
-            char c = json[i++];
-            if (c == '"') return out;
-            if (c == '\\') {
-                if (i >= json.size()) break;
-                char esc = json[i++];
-                switch (esc) {
-                    case '"': out.push_back('"'); break;
-                    case '\\': out.push_back('\\'); break;
-                    case '/': out.push_back('/'); break;
-                    case 'b': out.push_back('\b'); break;
-                    case 'f': out.push_back('\f'); break;
-                    case 'n': out.push_back('\n'); break;
-                    case 'r': out.push_back('\r'); break;
-                    case 't': out.push_back('\t'); break;
-                    case 'u': {
-                        unsigned int u1 = 0;
-                        if (parseHex4(json, i, u1)) {
-                            i += 4;
-                            if (u1 >= 0xD800u && u1 <= 0xDBFFu &&
-                                i + 6 <= json.size() && json[i] == '\\' && json[i + 1] == 'u') {
-                                unsigned int u2 = 0;
-                                if (parseHex4(json, i + 2, u2) && u2 >= 0xDC00u && u2 <= 0xDFFFu) {
-                                    i += 6;
-                                    unsigned int cp = 0x10000u + (((u1 - 0xD800u) << 10) | (u2 - 0xDC00u));
-                                    appendUtf8CodePoint(out, cp);
-                                    break;
-                                }
-                            }
-                            appendUtf8CodePoint(out, u1);
-                        }
-                        break;
-                    }
-                    default:
-                        out.push_back(esc);
-                        break;
-                }
-            } else {
-                out.push_back(c);
-            }
-        }
-        return out;
-    }
-}
-
-static std::string extractFirstJsonField(const std::string& json, std::initializer_list<const char*> keys) {
-    for (const char* k : keys) {
-        std::string v = extractJsonField(json, k);
-        if (!v.empty()) return v;
-    }
-    return "";
-}
 
 static std::string formatReleaseNotes(const std::string& raw) {
     if (raw.empty()) return "";
@@ -846,40 +734,6 @@ static bool isSemVerNewer(const std::string& lhs, const std::string& rhs) {
     return false;
 }
 
-static std::string extractVersionFromHtml(const std::string& html) {
-    auto parseVerAt = [&](size_t pos) -> std::string {
-        if (pos >= html.size() || (html[pos] != 'v' && html[pos] != 'V')) return "";
-        size_t i = pos + 1;
-        int dots = 0;
-        std::string ver = "v";
-        while (i < html.size()) {
-            char c = html[i];
-            if (c >= '0' && c <= '9') { ver.push_back(c); }
-            else if (c == '.') { dots++; ver.push_back(c); }
-            else break;
-            i++;
-        }
-        return (dots >= 2 && ver.size() > 5) ? ver : "";
-    };
-
-    size_t mPos = html.find("已发布");
-    if (mPos != std::string::npos) {
-        size_t searchStart = (mPos > 32) ? (mPos - 32) : 0;
-        for (size_t i = mPos; i > searchStart; --i) {
-            if (html[i - 1] == 'v' || html[i - 1] == 'V') {
-                std::string v = parseVerAt(i - 1);
-                if (!v.empty()) return v;
-            }
-        }
-    }
-    size_t vPos = html.find("版本 ");
-    if (vPos != std::string::npos) {
-        std::string v = parseVerAt(vPos + 7);
-        if (!v.empty()) return v;
-    }
-    return "";
-}
-
 static std::string fetchUrlBody(const char* url) {
     // Constant URLs only (no user/remote input), so plain single quotes are safe here.
     std::string cmd = std::string("curl -fsSL --max-time 8 -A KuroCat/") + APP_VERSION +
@@ -910,48 +764,16 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
         auto* res = new LinuxUpdateResult();
         res->manual = manual;
 
-        // Release notes are display-only text from the mirror's version.json (they never decide what
-        // gets installed), so they are shown whichever source supplied the version below.
-        std::string mirrorBody = fetchUrlBody("https://kurocat-download.app.workbuddy.host/version.json?sharecode=JVAABIVZ7L");
-        res->notesZh = extractFirstJsonField(mirrorBody, { "changelog_zh", "notes_zh" });
-        res->notesEn = extractFirstJsonField(mirrorBody, { "changelog_en", "notes_en" });
-        res->notes = extractFirstJsonField(mirrorBody, { "changelog", "notes", "release_notes", "body" });
-
-        // 1) GitHub Releases: version + the SHA-256 digest GitHub computed for our asset.
-        std::string apiUrl = std::string("https://") + kuro_update::GITHUB_API_HOST + kuro_update::GITHUB_API_LATEST_PATH;
-        kuro_update::ReleaseAsset rel = kuro_update::parseGitHubRelease(fetchUrlBody(apiUrl.c_str()), UPDATE_ASSET_NAME);
-        if (rel.ok) {
+        const std::string apiUrl = std::string("https://") + kuro_update::GITHUB_API_HOST + kuro_update::GITHUB_API_LATEST_PATH;
+        const auto release = kuro_update::parseGitHubRelease(fetchUrlBody(apiUrl.c_str()), UPDATE_ASSET_NAME);
+        if (release.ok) {
             res->ok = true;
-            res->latestTag = rel.tag;
-            res->releaseUrl = rel.pageUrl;
-            res->hasUpdate = isSemVerNewer(rel.tag, APP_VERSION);
-            if (rel.verifiable) {
-                res->sha256 = rel.sha256;
-                res->githubPath = rel.githubPath;
-                res->mirrorPath = rel.mirrorPath;
-            }
-            // Notes in the mirror's version.json may describe a different release than GitHub's latest.
-            if (extractJsonField(mirrorBody, "tag_name") != rel.tag) {
-                res->notesZh.clear();
-                res->notesEn.clear();
-                res->notes.clear();
-            }
-        } else {
-            // 2) GitHub unreachable (common in mainland China): the mirror may still tell us a newer
-            //    version exists, but without a GitHub digest we only offer the download page.
-            std::string tag = extractJsonField(mirrorBody, "tag_name");
-            if (tag.empty()) {
-                tag = extractVersionFromHtml(fetchUrlBody(UPDATE_MIRROR_PAGE_URL));
-                res->notesZh.clear();
-                res->notesEn.clear();
-                res->notes.clear();
-            }
-            if (kuro_update::isSafeVersionTag(tag)) {
-                res->ok = true;
-                res->latestTag = tag;
-                res->releaseUrl = UPDATE_MIRROR_PAGE_URL;
-                res->hasUpdate = isSemVerNewer(tag, APP_VERSION);
-            }
+            res->latestTag = release.tag;
+            res->releaseUrl = release.pageUrl;
+            res->notes = release.notes;
+            res->hasUpdate = isSemVerNewer(release.tag, APP_VERSION);
+            res->sha256 = release.sha256;
+            res->githubPath = release.githubPath;
         }
 
         g_idle_add(+[](gpointer data) -> gboolean {
@@ -967,16 +789,11 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
                 g_app->availableUpdateUrl = r->releaseUrl;
                 g_app->availableUpdateSha256 = r->sha256;
                 g_app->availableUpdateGithubPath = r->githubPath;
-                g_app->availableUpdateMirrorPath = r->mirrorPath;
                 if (!isManual && g_app->settings.suppressAutoUpdatePrompt) {
                     delete r;
                     return G_SOURCE_REMOVE;
                 }
-                // No Russian notes are published; Russian falls back to the English notes.
-                const std::string& rawNotes = (kuro_i18n::currentLanguage() != kuro_i18n::LANG_ZH)
-                    ? (!r->notesEn.empty() ? r->notesEn : (!r->notes.empty() ? r->notes : r->notesZh))
-                    : (!r->notesZh.empty() ? r->notesZh : (!r->notes.empty() ? r->notes : r->notesEn));
-                std::string releaseNotes = formatReleaseNotes(rawNotes);
+                std::string releaseNotes = formatReleaseNotes(r->notes);
                 std::string notesBlock = releaseNotes.empty()
                     ? std::string("")
                     : (T("\n\n更新内容：\n", "\n\nWhat's New:\n", "\n\nЧто нового:\n") + releaseNotes);
@@ -1024,7 +841,7 @@ static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
                     "%s",
                     r->ok
                         ? T("当前版本已是最新版本。", "Current version is already the latest version.", "Это последняя версия.")
-                        : T("无法连接到更新服务器，请稍后重试或检查网络连接。", "Could not reach the update server. Please check your network connection and try again later.", "Не удалось связаться с сервером обновлений. Проверьте подключение к сети и попробуйте позже."));
+                        : T("无法从 GitHub 获取已发布的版本，请稍后重试。", "Could not load a published release from GitHub. Please try again later.", "Не удалось загрузить опубликованный выпуск с GitHub. Попробуйте позже."));
                 gtk_dialog_run(GTK_DIALOG(dlg));
                 gtk_widget_destroy(dlg);
             }
@@ -1075,9 +892,8 @@ static void startInAppUpdate() {
     g_app->isUpdating = true;
     const std::string expectedSha = g_app->availableUpdateSha256;
     const std::string githubUrl = std::string("https://") + kuro_update::GITHUB_HOST + g_app->availableUpdateGithubPath;
-    const std::string mirrorUrl = std::string("https://") + kuro_update::MIRROR_HOST + g_app->availableUpdateMirrorPath;
 
-    std::thread([expectedSha, githubUrl, mirrorUrl]() {
+    std::thread([expectedSha, githubUrl]() {
         bool ok = false;
         char exeBuf[PATH_MAX] = {};
         ssize_t exeLen = readlink("/proc/self/exe", exeBuf, sizeof(exeBuf) - 1);
@@ -1094,19 +910,15 @@ static void startInAppUpdate() {
         std::string newBin = workDir + "/kurocat";
 
         if (!exePath.empty()) {
-            // Try GitHub first, then the mirror; accept whichever download matches GitHub's SHA-256.
             bool verified = false;
             std::string mk = "rm -rf " + shQuote(workDir) + " && mkdir -p " + shQuote(workDir);
             if (std::system(mk.c_str()) == 0) {
-                for (const std::string& src : { githubUrl, mirrorUrl }) {
-                    std::string dl = "rm -f " + shQuote(tarPath) + " && (curl -fsSL --proto '=https' --max-time 120 -o " + shQuote(tarPath) +
-                        " " + shQuote(src) + " 2>/dev/null || wget -qO " + shQuote(tarPath) + " --https-only --timeout=120 " + shQuote(src) + " 2>/dev/null)";
-                    if (std::system(dl.c_str()) != 0) continue;
-                    if (kuro_update::digestsMatch(kuro_update::sha256FileHex(tarPath.c_str()), expectedSha)) {
-                        verified = true;
-                        break;
-                    }
-                    std::fprintf(stderr, "[KuroCat] Update from %s rejected: SHA-256 mismatch\n", src.c_str());
+                std::string dl = "(curl -fsSL --proto '=https' --max-time 120 -o " + shQuote(tarPath) +
+                    " " + shQuote(githubUrl) + " 2>/dev/null || wget -qO " + shQuote(tarPath) +
+                    " --https-only --timeout=120 " + shQuote(githubUrl) + " 2>/dev/null)";
+                if (std::system(dl.c_str()) == 0) {
+                    verified = kuro_update::digestsMatch(kuro_update::sha256FileHex(tarPath.c_str()), expectedSha);
+                    if (!verified) std::fprintf(stderr, "[KuroCat] Update rejected: SHA-256 mismatch\n");
                 }
             }
             std::string untar = "tar -xzf " + shQuote(tarPath) + " -C " + shQuote(workDir) + " --no-same-owner";
@@ -3161,6 +2973,7 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
         updateInputShape(app);
     }
     CatRenderer::drawHairCream(cr, app.physics, app.settings);
+    CatRenderer::drawRevivePrompt(cr, app.physics, app.settings);
     cairo_restore(cr);
     return FALSE;
 }
@@ -3382,7 +3195,7 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
         int nx = g_app->dragStartWinX + (int)std::round(evt->x_root - g_app->dragStartRootX);
         int ny = g_app->dragStartWinY + (int)std::round(evt->y_root - g_app->dragStartRootY);
         const auto previousEdge = g_app->physics.edgePeek;
-        g_app->physics.setEdgePeek((g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+        g_app->physics.setEdgePeek((g_app->physics.isDizzy || g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
             : dockDragAtDisplayEdge(*g_app, (int)evt->x_root, (int)evt->y_root, nx, ny));
         if (g_app->physics.edgePeek != previousEdge) {
             updateInputShape(*g_app);
@@ -3969,6 +3782,7 @@ static gboolean onFrameTick(gpointer) {
         || !nearEq(s_lastDrawn.blinkProg, ph.blinkProgress())
         || !nearEq(s_lastDrawn.earTwitch, ph.earTwitch.value)
         || !nearEq(s_lastDrawn.hunt, ph.huntIntensity.value)
+        || ph.isDizzy
         || !nearEq(s_lastDrawn.dizzy, ph.dizzyIntensity.value)
         || !nearEq(s_lastDrawn.anger, ph.angerIntensity.value)
         || !nearEq(s_lastDrawn.petHead, ph.petHeadIntensity)

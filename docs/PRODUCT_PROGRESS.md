@@ -36,9 +36,9 @@
    - 若皮肤格式或上限升级（如 `formatVersion 2`、`minAppVersion`），必须**先发布桌宠新版本，再上线皮肤工坊**。
 
 5. **【红线 · 安全】自动更新必须校验后才能安装**
-   - 唯一可信来源是 GitHub Release（`chanke17/KuroCat`）：`/repos/chanke17/KuroCat/releases/latest` 为每个资源返回 `"digest": "sha256:<hex>"`。
-   - 安装包可从 GitHub 或 WorkBuddy 镜像下载，但**只有 SHA-256 与 GitHub 公布的 digest 一致时才允许安装**；下载地址由常量 + 校验过的版本号拼出，**绝不使用 JSON 里返回的 URL**。
-   - GitHub 不可达时，镜像 `version.json` 只能「提示有新版」，点击更新只打开下载页，**绝不安装未校验的文件**。
+   - 唯一可信来源是 GitHub Release（`huangian98/KuroCat`）：`/repos/huangian98/KuroCat/releases/latest` 为每个资源返回 `"digest": "sha256:<hex>"`。
+   - 从此仓库的 GitHub Release 下载安装包，**只有 SHA-256 与 GitHub 公布的 digest 一致时才允许安装**；下载地址由常量 + 校验过的版本号拼出，**绝不使用 JSON 里返回的 URL**。
+   - 若发布缺少可校验的安装包，点击更新只打开该发布的下载页，**绝不安装未校验的文件**。
    - macOS 额外校验解压出的 `KuroCat.app` 代码签名（正式签名版需与当前 App 的 designated requirement 一致）；**禁止再用 `osascript … with administrator privileges` 提权替换**，目录不可写时改为打开下载页。
    - 共享实现：`shared/UpdateVerify.hpp`（Windows / Linux），测试：`tests/update-verify/update_verify_test.cpp`。
 
@@ -100,6 +100,10 @@
 ## 三、历史版本更新与 Bug 修复全量记录
 
 ### 未发布
+
+- **眩晕恢复**：持续晃鼠或拎起摇晃导致眩晕后，小猫会保持趴下并显示「救救扣一」，按 1 后起身。
+
+- **更新来源**：三端从 `huangian98/KuroCat` 的 GitHub Releases 获取版本、更新说明及安装包。安装前须通过 SHA-256 校验，macOS 同时校验应用签名。
 
 - 将桌宠拖到外侧屏幕的左或右边缘，可让它将头旋转 90° 后从边缘探出。拖回屏幕内侧恢复原姿态；窗口保持在屏幕范围内，四角及显示器接缝不会触发。探头时头部和视线跟随指针。
 

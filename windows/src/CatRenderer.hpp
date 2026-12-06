@@ -437,6 +437,23 @@ public:
         g.DrawString(label, -1, &font, labelBounds, &format, &ink);
     }
 
+    static void drawRevivePrompt(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings) {
+        if (!physics.isDizzy || settings.isEditMode) return;
+        using namespace Gdiplus;
+        using namespace kurorig;
+        GraphicsPath background;
+        addRoundedRect(background, CreamX, RevivePromptY, CreamWidth, RevivePromptHeight, 8);
+        SolidBrush dark(Color(255, 41, 35, 56)), ink(Color(255, 255, 255, 255));
+        g.FillPath(&dark, &background);
+
+        Font font(L"Segoe UI", 11.0f, FontStyleBold, UnitPixel);
+        StringFormat format;
+        format.SetAlignment(StringAlignmentCenter);
+        format.SetLineAlignment(StringAlignmentCenter);
+        const wchar_t* label = kuro_i18n::pick(settings.language, L"救救扣一", L"press 1 to revive", L"Нажмите 1, чтобы оживить");
+        g.DrawString(label, -1, &font, RectF(CreamX, RevivePromptY, CreamWidth, RevivePromptHeight), &format, &ink);
+    }
+
     // True while draw() re-enters itself to paint the seated pose underneath a fading scruff-lift pose.
     static bool& seatedOnlyPass() { static bool v = false; return v; }
 

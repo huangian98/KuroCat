@@ -408,6 +408,65 @@ let settling=CatPhysics();settling.lieIntensity.value=1;settling.lieIntensity.ta
 precondition(settling.isChangingLie,"A lying cat still in motion does not count as changing the lie")
 print("PASS: lying down, sitting up and settling count as lie changes; sitting or lying still does not")
 
+// MARK: - Dizzy recovery
+let dizzyCat = CatPhysics()
+var dizzyNow: CFTimeInterval = 300
+func stepDizzyCat(shaking: Bool = false, idleSince: CFTimeInterval? = nil) {
+    dizzyNow += 1.0 / 30
+    let sample = ScriptedFrameInput(now: dizzyNow, activeKeys: [], orderedKeys: [],
+                                    mouseScreenPos: CGPoint(x: 200, y: 160),
+                                    mouseVelocity: shaking ? CGVector(dx: 3600, dy: 0) : .zero,
+                                    leftMouseDown: false, rightMouseDown: false,
+                                    lastMouseMoveTime: idleSince ?? dizzyNow, lastMouseClickTime: 0,
+                                    lastKeyActivityTime: 0)
+    dizzyCat.step(dt: 1.0 / 30, windowFrameInScreen: testFrame, scripted: sample)
+}
+for _ in 0..<330 { stepDizzyCat(shaking: true) }
+precondition(dizzyCat.isDizzy, "Sustained shaking should knock the cat down")
+let stoppedShaking = dizzyNow
+for _ in 0..<1800 { stepDizzyCat(idleSince: stoppedShaking) }
+precondition(dizzyCat.isDizzy && dizzyCat.dizzyIntensity.value > 0.99,
+             "The cat must stay down after the old timeout and ordinary sleep delay")
+dizzyCat.triggerKeyDown(.a, at: dizzyNow)
+dizzyCat.triggerKeyDown(.f1, at: dizzyNow)
+dizzyCat.triggerMouseClick(button: 0, isDown: true)
+dizzyCat.setDragging(true, dragDx: 12)
+stepDizzyCat()
+dizzyCat.setDragging(false)
+precondition(dizzyCat.isDizzy && dizzyCat.scruffDrag.value < 0.005,
+             "Other keys, clicks, and repositioning must leave the cat down")
+let prompt = CGContext(data: nil, width: 720, height: 640, bitsPerComponent: 8, bytesPerRow: 720 * 4,
+                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+prompt.translateBy(x: 0, y: 640)
+prompt.scaleBy(x: 2, y: -2)
+CurrentRenderer.drawRevivePrompt(in: prompt, physics: dizzyCat)
+precondition(pixels(prompt).contains(where: { $0 != 0 }), "A dizzy cat should display the revive prompt")
+
+dizzyCat.passwordFieldFocused = true
+dizzyCat.triggerKeyDown(.k1, at: dizzyNow)
+precondition(dizzyCat.isDizzy, "Password protection must take precedence over revival")
+dizzyCat.passwordFieldFocused = false
+dizzyCat.triggerKeyDown(.k1, at: dizzyNow)
+for _ in 0..<45 { stepDizzyCat() }
+precondition(!dizzyCat.isDizzy && dizzyCat.dizzyIntensity.value < 0.01,
+             "The 1 key should let the cat stand up again")
+prompt.clear(CGRect(origin: .zero, size: CatPhysics.canvasSize))
+CurrentRenderer.drawRevivePrompt(in: prompt, physics: dizzyCat)
+precondition(pixels(prompt).allSatisfy { $0 == 0 }, "The revive prompt should disappear on recovery")
+for shake in 0..<65 {
+    dizzyCat.setDragging(true, dragDx: shake.isMultiple(of: 2) ? 120 : -120)
+    stepDizzyCat()
+}
+precondition(dizzyCat.isDizzy && dizzyCat.scruffDizzyIntensity.value > 0.9,
+             "Shaking a held cat should make it dizzy")
+dizzyCat.setDragging(false)
+for _ in 0..<240 { stepDizzyCat() }
+precondition(dizzyCat.isDizzy && dizzyCat.dizzyIntensity.value > 0.99,
+             "The dizzy cat should fall and stay down after being set down")
+dizzyCat.triggerKeyDown(.k1, at: dizzyNow)
+precondition(!dizzyCat.isDizzy, "1 should also revive the cat after it was shaken while held")
+print("PASS: dizzy cat stays down until 1 after either kind of shaking and shows a revive prompt")
+
 // MARK: - Screen-edge peeking
 let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
 let neighboringDisplay = display.offsetBy(dx: display.width, dy: 0)

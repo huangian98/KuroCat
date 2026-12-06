@@ -72,7 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var availableUpdateURL: URL?
     private var availableAssetSHA256: String?   // GitHub-published digest; nil = notify only
     private var availableAssetGitHubURL: URL?
-    private var availableAssetMirrorURL: URL?
     private var availableUpdateNotes: String?
     private var isUpdating = false
     private var isCheckingUpdates = false
@@ -1977,20 +1976,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Auto Update Checker & In-App Self-Updater
     //
-    // Trust model (same as shared/UpdateVerify.hpp on Windows/Linux):
-    // * The GitHub Release of chanke17/KuroCat is the only source of truth. The REST API reports a
-    //   SHA-256 digest ("digest": "sha256:<hex>") for every release asset.
-    // * The zip may be fetched from GitHub or from the WorkBuddy mirror (faster in mainland China),
-    //   but it is only installed when its SHA-256 matches GitHub's digest AND the extracted app passes
-    //   code-signature validation (and, for a signed build, matches this app's designated requirement).
-    // * Download locations are rebuilt from constants + the validated tag; URLs inside JSON are ignored.
-    // * If GitHub is unreachable, the mirror may still announce a new version, but then the app only
-    //   opens the download page. It never asks for an administrator password.
+    // GitHub releases supply the version, notes, and asset checksum. Download URLs are built
+    // from the repository and validated tag. Installation also requires a valid code signature.
 
-    private static let updatePageURLString = "https://github.com/chanke17/KuroCat/releases/latest"
-    private static let updateMirrorPageURLString = "https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L"
-    private static let updateMirrorVersionJSONURLString = "https://kurocat-download.app.workbuddy.host/version.json?sharecode=JVAABIVZ7L"
-    private static let githubLatestReleaseAPIURLString = "https://api.github.com/repos/chanke17/KuroCat/releases/latest"
+    private static let updateRepository = "huangian98/KuroCat"
+    private static let updatePageURLString = "https://github.com/\(updateRepository)/releases"
+    private static let githubLatestReleaseAPIURLString = "https://api.github.com/repos/\(updateRepository)/releases/latest"
     private static let macAssetName = "KuroCat-macOS-universal.zip"
     private static let maxUpdateDownloadBytes = 256 * 1024 * 1024
 
@@ -2031,40 +2022,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         /// Lowercase hex SHA-256 published by GitHub for `macAssetName`; nil = notify only.
         var sha256: String? = nil
         var githubAssetURL: URL? = nil
-        var mirrorAssetURL: URL? = nil
-        /// Display-only release notes from the mirror's version.json.
-        var notesZh: String? = nil
-        var notesEn: String? = nil
         var notes: String? = nil
-    }
-
-    private func extractNotes(from json: [String: Any], keys: [String]) -> String? {
-        for key in keys {
-            guard let rawVal = json[key] else { continue }
-            var text = ""
-            if let s = rawVal as? String {
-                text = s
-            } else if let arr = rawVal as? [Any] {
-                let items = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                if !items.isEmpty {
-                    text = items.map { item in
-                        if item.hasPrefix("•") || item.hasPrefix("-") || item.hasPrefix("*") {
-                            return item
-                        }
-                        return "• " + item
-                    }.joined(separator: "\n")
-                }
-            }
-            let normalized = text
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !normalized.isEmpty {
-                return normalized
-            }
-        }
-        return nil
     }
 
     private func clampReleaseNotes(_ raw: String) -> String? {
@@ -2090,15 +2048,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return truncated ? (joined + "…") : joined
     }
 
-    private func resolvedReleaseNotes(from info: UpdateInfo) -> String? {
-        // No Russian notes are published; Russian falls back to the English notes.
-        let picked = CatSettings.shared.appLanguage == .zh
-            ? (info.notesZh ?? info.notes ?? info.notesEn)
-            : (info.notesEn ?? info.notes ?? info.notesZh)
-        guard let picked else { return nil }
-        return clampReleaseNotes(picked)
-    }
-
     /// "v1.5.4" / "1.5.4" — digits and dots only, so it is safe to splice into a URL path.
     private static func isSafeVersionTag(_ tag: String) -> Bool {
         guard tag.count <= 24 else { return false }
@@ -2112,7 +2061,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func parseGitHubRelease(from data: Data) -> UpdateInfo? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String, Self.isSafeVersionTag(tag) else { return nil }
-        let pageURL = URL(string: "https://github.com/chanke17/KuroCat/releases/tag/\(tag)")
+        let pageURL = URL(string: "\(Self.updatePageURLString)/tag/\(tag)")
         var sha: String?
         if let assets = json["assets"] as? [[String: Any]],
            let asset = assets.first(where: { ($0["name"] as? String) == Self.macAssetName }),
@@ -2120,52 +2069,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let hex = String(digest.dropFirst("sha256:".count))
             if Self.isLowerHex64(hex) { sha = hex }
         }
-        guard let sha else { return UpdateInfo(tag: tag, pageURL: pageURL) }
-        return UpdateInfo(
-            tag: tag,
-            pageURL: pageURL,
-            sha256: sha,
-            githubAssetURL: URL(string: "https://github.com/chanke17/KuroCat/releases/download/\(tag)/\(Self.macAssetName)"),
-            mirrorAssetURL: URL(string: "https://kurocat-download.app.workbuddy.host/downloads/\(Self.macAssetName)?sharecode=JVAABIVZ7L")
-        )
-    }
-
-    /// Mirror version.json / HTML page: version only, never a download location or checksum.
-    private func parseMirrorVersion(from data: Data) -> UpdateInfo? {
-        var tag: String?
-        var notesZh: String?, notesEn: String?, notes: String?
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            tag = json["tag_name"] as? String
-            notesZh = extractNotes(from: json, keys: ["changelog_zh", "notes_zh"])
-            notesEn = extractNotes(from: json, keys: ["changelog_en", "notes_en"])
-            notes = extractNotes(from: json, keys: ["changelog", "notes", "release_notes", "body"])
-        } else if let html = String(data: data, encoding: .utf8) {
-            let patterns = [
-                #"v(\d+\.\d+\.\d+)\s*已发布"#,
-                #"版本\s*v(\d+\.\d+\.\d+)"#
-            ]
-            for pattern in patterns {
-                if let regex = try? NSRegularExpression(pattern: pattern),
-                   let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                   let r = Range(match.range(at: 1), in: html) {
-                    tag = "v" + String(html[r])
-                    break
-                }
-            }
+        let assetURL = sha.flatMap { _ in
+            URL(string: "\(Self.updatePageURLString)/download/\(tag)/\(Self.macAssetName)")
         }
-        guard let tag, Self.isSafeVersionTag(tag) else { return nil }
-        return UpdateInfo(tag: tag, pageURL: URL(string: Self.updateMirrorPageURLString),
-                          notesZh: notesZh, notesEn: notesEn, notes: notes)
+        return UpdateInfo(tag: tag, pageURL: pageURL, sha256: sha, githubAssetURL: assetURL,
+                          notes: json["body"] as? String)
     }
 
-    private func fetchUpdateEndpoint(_ urlString: String, githubJSON: Bool = false, parse: @escaping (Data) -> UpdateInfo?, completion: @escaping (UpdateInfo?) -> Void) {
-        guard let url = URL(string: urlString) else {
+    private func fetchLatestRelease(completion: @escaping (UpdateInfo?) -> Void) {
+        guard let url = URL(string: Self.githubLatestReleaseAPIURLString) else {
             completion(nil)
             return
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
-        if githubJSON { req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept") }
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
 
         URLSession.shared.dataTask(with: req) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -2173,7 +2091,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 completion(nil)
                 return
             }
-            completion(parse(data))
+            completion(self.parseGitHubRelease(from: data))
         }.resume()
     }
 
@@ -2196,36 +2114,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 } else if effectiveManual {
                     self.showInfoAlert(
                         title: L("检查更新失败", "Unable to Check for Updates", "Не удалось проверить обновления"),
-                        message: L("无法连接到更新服务器，请稍后重试或检查网络连接。", "Could not reach the update server. Please check your network connection and try again later.", "Не удалось связаться с сервером обновлений. Проверьте подключение к сети и попробуйте позже."))
+                        message: L("无法从 GitHub 获取已发布的版本，请稍后重试。", "Could not load a published release from GitHub. Please try again later.", "Не удалось загрузить опубликованный выпуск с GitHub. Попробуйте позже."))
                 }
             }
         }
 
-        // 1) GitHub Releases (version + checksum). 2) Mirror version.json, then mirror page (notify only).
-        // The mirror's version.json is always read too, but only for display-only release notes.
-        fetchUpdateEndpoint(Self.githubLatestReleaseAPIURLString, githubJSON: true, parse: parseGitHubRelease) { [weak self] github in
-            guard let self else { return }
-            self.fetchUpdateEndpoint(Self.updateMirrorVersionJSONURLString, parse: self.parseMirrorVersion) { [weak self] mirror in
-                guard let self else { return }
-                if var github {
-                    // Notes in the mirror may describe a different release than GitHub's latest.
-                    if let mirror, mirror.tag == github.tag {
-                        github.notesZh = mirror.notesZh
-                        github.notesEn = mirror.notesEn
-                        github.notes = mirror.notes
-                    }
-                    finish(github)
-                    return
-                }
-                if let mirror {
-                    finish(mirror)
-                    return
-                }
-                self.fetchUpdateEndpoint(Self.updateMirrorPageURLString, parse: self.parseMirrorVersion) { page in
-                    finish(page)
-                }
-            }
-        }
+        fetchLatestRelease(completion: finish)
     }
 
     private func presentNonModalUpdatePrompt(
@@ -2265,11 +2159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         availableUpdateURL = info.pageURL
         availableAssetSHA256 = info.sha256
         availableAssetGitHubURL = info.githubAssetURL
-        availableAssetMirrorURL = info.mirrorAssetURL
     }
 
     private func handleUpdateResult(_ info: UpdateInfo, manual: Bool) {
-        let notes = resolvedReleaseNotes(from: info)
+        let notes = info.notes.flatMap(clampReleaseNotes)
         if isVersion(info.tag, newerThan: currentAppVersion),
            let local = newestDownloadedCopy(), !isVersion(info.tag, newerThan: local.version) {
             rememberAvailableUpdate(info)
@@ -2385,7 +2278,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let workDir = fm.temporaryDirectory.appendingPathComponent("KuroCatUpdate-\(UUID().uuidString)")
         let zipURL = workDir.appendingPathComponent(Self.macAssetName)
         let extractDir = workDir.appendingPathComponent("extracted")
-        let sources = [githubURL, availableAssetMirrorURL].compactMap { $0 }
 
         func fail() {
             try? fm.removeItem(at: workDir)
@@ -2395,61 +2287,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
-        // Try GitHub first, then the mirror; accept whichever download matches GitHub's SHA-256.
-        func attempt(_ index: Int) {
-            guard index < sources.count else { fail(); return }
-            var req = URLRequest(url: sources[index], cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-            req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
-            URLSession.shared.downloadTask(with: req) { tempURL, response, error in
-                let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard error == nil, let tempURL, httpStatus == 200 else { attempt(index + 1); return }
-                do {
-                    try? fm.removeItem(at: workDir)
-                    try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-                    try fm.moveItem(at: tempURL, to: zipURL)
-                    let data = try Data(contentsOf: zipURL, options: .mappedIfSafe)
-                    guard data.count > 50_000, data.count <= Self.maxUpdateDownloadBytes else {
-                        throw NSError(domain: "KuroCatUpdate", code: 1)
-                    }
-                    let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                    guard actual == expectedSHA else {
-                        NSLog("[KuroCat] Update from %@ rejected: SHA-256 mismatch", sources[index].host ?? "?")
-                        attempt(index + 1)
-                        return
-                    }
-                } catch {
-                    attempt(index + 1)
+        var req = URLRequest(url: githubURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        req.setValue("KuroCat/\(currentAppVersion)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.downloadTask(with: req) { tempURL, response, error in
+            let httpStatus = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard error == nil, let tempURL, httpStatus == 200 else { fail(); return }
+            do {
+                try? fm.removeItem(at: workDir)
+                try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+                try fm.moveItem(at: tempURL, to: zipURL)
+                let data = try Data(contentsOf: zipURL, options: .mappedIfSafe)
+                guard data.count > 50_000, data.count <= Self.maxUpdateDownloadBytes else {
+                    throw NSError(domain: "KuroCatUpdate", code: 1)
+                }
+                let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                guard actual == expectedSHA else {
+                    NSLog("[KuroCat] Update from %@ rejected: SHA-256 mismatch", githubURL.host ?? "?")
+                    fail()
                     return
                 }
-                // Verified bytes from here on.
-                do {
-                    let unzip = Process()
-                    unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                    unzip.arguments = ["-x", "-k", zipURL.path, extractDir.path]
-                    try unzip.run()
-                    unzip.waitUntilExit()
-                    guard unzip.terminationStatus == 0 else {
-                        throw NSError(domain: "KuroCatUpdate", code: 2)
-                    }
-
-                    let newAppURL = extractDir.appendingPathComponent("KuroCat.app")
-                    guard fm.fileExists(atPath: newAppURL.appendingPathComponent("Contents/MacOS/KuroCat").path) else {
-                        throw NSError(domain: "KuroCatUpdate", code: 3)
-                    }
-                    guard Self.verifyCodeSignature(of: newAppURL) else {
-                        NSLog("[KuroCat] Update rejected: code signature check failed")
-                        throw NSError(domain: "KuroCatUpdate", code: 4)
-                    }
-
-                    DispatchQueue.main.async {
-                        self.installDownloadedApp(newAppURL: newAppURL, currentAppURL: currentAppURL, workDir: workDir)
-                    }
-                } catch {
-                    fail()
+            } catch {
+                fail()
+                return
+            }
+            // Verified bytes from here on.
+            do {
+                let unzip = Process()
+                unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                unzip.arguments = ["-x", "-k", zipURL.path, extractDir.path]
+                try unzip.run()
+                unzip.waitUntilExit()
+                guard unzip.terminationStatus == 0 else {
+                    throw NSError(domain: "KuroCatUpdate", code: 2)
                 }
-            }.resume()
-        }
-        attempt(0)
+
+                let newAppURL = extractDir.appendingPathComponent("KuroCat.app")
+                guard fm.fileExists(atPath: newAppURL.appendingPathComponent("Contents/MacOS/KuroCat").path) else {
+                    throw NSError(domain: "KuroCatUpdate", code: 3)
+                }
+                guard Self.verifyCodeSignature(of: newAppURL) else {
+                    NSLog("[KuroCat] Update rejected: code signature check failed")
+                    throw NSError(domain: "KuroCatUpdate", code: 4)
+                }
+
+                DispatchQueue.main.async {
+                    self.installDownloadedApp(newAppURL: newAppURL, currentAppURL: currentAppURL, workDir: workDir)
+                }
+            } catch {
+                fail()
+            }
+        }.resume()
     }
 
     private enum SelfRequirement {

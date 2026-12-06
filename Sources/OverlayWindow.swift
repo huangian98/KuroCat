@@ -423,6 +423,7 @@ final class CatCanvasView: NSView {
         }
         if timerClockBounds != oldBounds { updateHoverAndClickThrough() }
         CatRenderer.drawHairCream(in: ctx, physics: physics)
+        CatRenderer.drawRevivePrompt(in: ctx, physics: physics)
         if toastActive, let text = toastText {
             drawToastPill(in: ctx, text: text, alpha: toastProgress)
         }
@@ -756,7 +757,7 @@ final class CatCanvasView: NSView {
         )
         let previousEdge = physics.edgePeek
         var nextEdge: EdgePeek?
-        if !CatSettings.shared.isEditMode && CatSettings.shared.obsCaptureMode == 0 {
+        if !physics.isDizzy && !CatSettings.shared.isEditMode && CatSettings.shared.obsCaptureMode == 0 {
             let displays = NSScreen.screens.map(\.frame)
             if let display = displays.first(where: { $0.contains(currentScreenPt) }),
                let side = EdgePeek.at(currentScreenPt, on: display, displays: displays, current: previousEdge) {

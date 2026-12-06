@@ -45,6 +45,8 @@ constexpr float EdgePeekDouniScale = 0.35f;
 constexpr float EdgePeekHitWidth = 78.0f;
 constexpr float EdgePeekHitTop = 62.0f;
 constexpr float EdgePeekHitBottom = 180.0f;
+constexpr float RevivePromptY = 52.0f;
+constexpr float RevivePromptHeight = 22.0f;
 
 constexpr float GamepadHitHalfWidth = 62.0f;
 constexpr float GamepadHitTop = -28.0f;

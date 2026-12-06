@@ -15,6 +15,7 @@ static const char* kRelease = R"JSON({
   "url": "https://api.github.com/repos/chanke17/KuroCat/releases/1",
   "html_url": "https://evil.example/releases/tag/v1.5.3",
   "tag_name": "v1.5.3",
+  "body": "Release notes from GitHub",
   "draft": false,
   "prerelease": false,
   "author": { "login": "chanke17", "id": 1, "site_admin": false },
@@ -93,16 +94,18 @@ int main() {
     CHECK(!isSafeVersionTag("v1.2.3-beta"));
     CHECK(!isSafeVersionTag("v1.2.3.4.5"));
 
-    // Release parsing
+    // Update endpoints and release parsing
+    CHECK(std::string(GITHUB_API_LATEST_PATH) == "/repos/huangian98/KuroCat/releases/latest");
+    CHECK(std::string(GITHUB_RELEASES_PAGE) == "https://github.com/huangian98/KuroCat/releases");
     {
         ReleaseAsset r = parseGitHubRelease(kRelease, "KuroCat-Linux-x86_64.tar.gz");
         CHECK(r.ok && r.verifiable);
         CHECK(r.tag == "v1.5.3");
+        CHECK(r.notes == "Release notes from GitHub");
         CHECK(r.sha256 == "95bdc9b6847fb8eac99e7277941bc5687f0d84001e0de01a76ee1991fa261543");
         // URLs from the JSON are ignored; locations are rebuilt from constants.
-        CHECK(r.pageUrl == "https://github.com/chanke17/KuroCat/releases/tag/v1.5.3");
-        CHECK(r.githubPath == "/chanke17/KuroCat/releases/download/v1.5.3/KuroCat-Linux-x86_64.tar.gz");
-        CHECK(r.mirrorPath == "/downloads/KuroCat-Linux-x86_64.tar.gz?sharecode=JVAABIVZ7L");
+        CHECK(r.pageUrl == "https://github.com/huangian98/KuroCat/releases/tag/v1.5.3");
+        CHECK(r.githubPath == "/huangian98/KuroCat/releases/download/v1.5.3/KuroCat-Linux-x86_64.tar.gz");
     }
     {
         ReleaseAsset r = parseGitHubRelease(kRelease, "KuroCat-macOS-universal.zip");

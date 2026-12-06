@@ -382,12 +382,11 @@ public:
     float scruffShakeDuration = 0.0f;
     Pt scruffShakeDir_{0.0f, 0.0f};
     float scruffShakeLastReversal_ = -100.0f;
-    float scruffDizzyTimer_ = 0.0f;
     bool scruffStartedHoldingPen = false;
     Pt scruffPenStartNib{60.0f, 261.0f};
     float scruffPenStartAngle = -2.45f;
     float fastMouseDuration_ = 0.0f;
-    float dizzyTimer_ = 0.0f;
+    bool isDizzy = false;
     float fastTypeAccum_ = 0.0f;
     float angerBurstTimer_ = 0.0f;
     float angerCooldown_ = 0.0f;
@@ -513,6 +512,11 @@ public:
                         bool allowPeekBadge = false) {
         (void)engine;
         double now = nowSeconds();
+        if (key == PhysicalKey::K1 && isDizzy && !passwordFieldFocused) {
+            isDizzy = false;
+            fastMouseDuration_ = 0.0f;
+            scruffShakeDuration = 0.0f;
+        }
         PhysicalKey vk = visualKeyOf(key);
         keyGlow[vk] = 1.0f;
 
@@ -648,6 +652,7 @@ public:
 
     void setDragging(bool dragging, float dragDx = 0.0f, float dragDy = 0.0f) {
         bool wasDragging = isScruffDragging_;
+        dragging = dragging && (!isDizzy || wasDragging);
         isScruffDragging_ = dragging;
         if (dragging) {
             if (!wasDragging) {
@@ -665,7 +670,6 @@ public:
             scruffDragAccumX_ += dragDx;
             scruffDragAccumY_ += dragDy;
             sleepiness = 0.0f;
-            dizzyTimer_ = 0.0f;
             fastMouseDuration_ = 0.0f;
         } else {
             scruffDragDx_ = 0.0f;
@@ -812,7 +816,7 @@ public:
         }
         hadGamepad = gamepadConnected();
         double lastAny = std::max({engine.lastKeyActivityTime,engine.lastMouseMoveTime,lastPetTime_,lastGamepadActivity});
-        double idleSec = !isBald && !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
+        double idleSec = !isBald && !isDizzy && !settings.alwaysHunt && lastAny > 0.0 ? (now - lastAny) : 0.0;
         if (activeKeys.empty() && idleSec > 42.0 && !isYawning_ && !hasYawnedThisIdle_) {
             isYawning_ = true;
             hasYawnedThisIdle_ = true;
@@ -856,15 +860,13 @@ public:
         // Fast Mouse Movement -> Hunting Mode (big round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         float mouseSpeed = std::hypot(engine.mouseVelocity.x, engine.mouseVelocity.y);
-        if (isBald) {
+        if (isBald || isDizzy) {
             huntIntensity.target = 0.0f;
             fastMouseDuration_ = 0.0f;
-            dizzyTimer_ = 0.0f;
         } else if (settings.alwaysHunt) {
             huntIntensity.target = 1.0f;
             fastMouseDuration_ = 0.0f;
-            dizzyTimer_ = 0.0f;
-        } else if (!isScruffDragging_ && dizzyTimer_ <= 0.0f && mouseSpeed > 1500.0f && petHeadIntensity < 0.25f && petBodyIntensity < 0.25f) {
+        } else if (!isScruffDragging_ && edgePeek == kurorig::EdgePeek::Off && mouseSpeed > 1500.0f && petHeadIntensity < 0.25f && petBodyIntensity < 0.25f) {
             float boost = std::min(1.0f, (mouseSpeed - 1500.0f) / 1800.0f);
             huntIntensity.target = std::min(1.0f, huntIntensity.target + (0.40f + boost * 1.25f) * dt);
             sleepiness = 0.0f;
@@ -874,19 +876,18 @@ public:
         huntIntensity.step(dt, 85.0f, 16.0f);
         float hunt = std::clamp(huntIntensity.value, 0.0f, 1.0f);
 
-        if (!isBald && !settings.alwaysHunt && !isScruffDragging_ && dizzyTimer_ <= 0.0f && hunt > 0.42f) {
+        if (!isBald && !settings.alwaysHunt && !isScruffDragging_ && !isDizzy && edgePeek == kurorig::EdgePeek::Off && hunt > 0.42f) {
             fastMouseDuration_ += dt;
             if (fastMouseDuration_ >= 10.0f) {
-                dizzyTimer_ = 6.0f;
+                isDizzy = true;
                 fastMouseDuration_ = 0.0f;
                 huntIntensity.target = 0.0f;
                 sleepiness = 0.0f;
             }
-        } else if (dizzyTimer_ <= 0.0f) {
+        } else {
             fastMouseDuration_ = std::max(0.0f, fastMouseDuration_ - dt * 1.5f);
         }
-        if (dizzyTimer_ > 0.0f) {
-            dizzyTimer_ = std::max(0.0f, dizzyTimer_ - dt);
+        if (isDizzy && !isScruffDragging_) {
             dizzyIntensity.target = 1.0f;
             dizzyPhase += dt * 7.5f;
         } else if (fastMouseDuration_ > 6.8f) {
@@ -924,10 +925,10 @@ public:
                     scruffShakeDir_ = { instDx, instDy };
                 }
             }
-            if (shakeSpeed > 7.5f && (time - scruffShakeLastReversal_) <= 0.48f) {
+            if (!isDizzy && shakeSpeed > 7.5f && (time - scruffShakeLastReversal_) <= 0.48f) {
                 scruffShakeDuration += dt;
                 if (scruffShakeDuration >= 1.2f) {
-                    scruffDizzyTimer_ = 2.5f;
+                    isDizzy = true;
                     scruffShakeDuration = 0.0f;
                 }
             } else {
@@ -941,13 +942,8 @@ public:
             scruffDragDy_ *= 0.80f;
             scruffShakeDuration = 0.0f;
         }
-        if (scruffDizzyTimer_ > 0.0f) {
-            scruffDizzyTimer_ = std::max(0.0f, scruffDizzyTimer_ - dt);
-            scruffDizzyIntensity.target = 1.0f;
-            if (dizzyTimer_ <= 0.0f && fastMouseDuration_ <= 6.8f) dizzyPhase += dt * 7.5f;
-        } else {
-            scruffDizzyIntensity.target = 0.0f;
-        }
+        scruffDizzyIntensity.target = isDizzy && isScruffDragging_ ? 1.0f : 0.0f;
+        if (isDizzy && isScruffDragging_) dizzyPhase += dt * 7.5f;
         scruffDizzyIntensity.step(dt, 90.0f, 15.0f);
         scruffDrag.target = isScruffDragging_ ? 1.0f : 0.0f;
         scruffSwing.target = isScruffDragging_ ? 0.92f * std::tanh(scruffDragDx_ / 18.0f) : 0.0f;
@@ -959,8 +955,12 @@ public:
         scruffTailSwing.step(dt, 58.0f, 5.2f);
         float scruff = std::clamp(scruffDrag.value, 0.0f, 1.0f);
 
-        lieIntensity.target = (!isScruffDragging_ && dizzyTimer_ <= 0.0f && sleepiness > 0.65f)
-            ? std::min(1.0f, (sleepiness - 0.65f) / 0.30f) : 0.0f;
+        if (isDizzy && (renderStyle == SkinRenderStyle::Beagle)) {
+            lieIntensity.target = isScruffDragging_ ? 0.0f : 1.0f;
+        } else {
+            lieIntensity.target = (!isScruffDragging_ && !isDizzy && sleepiness > 0.65f)
+                ? std::min(1.0f, (sleepiness - 0.65f) / 0.30f) : 0.0f;
+        }
         lieIntensity.step(dt, 55.0f, 14.0f);
         float lie = std::clamp(lieIntensity.value, 0.0f, 1.0f);
         float classicSleepBlend = isClassicBuiltIn ? lie * lie * (3.0f - 2.0f * lie) : 0.0f;
@@ -970,7 +970,7 @@ public:
         float kpmVal = (float)engine.currentKPM();
         if (isBald) {
             angerIntensity.target = 1.0f;
-        } else if (!settings.enableAnger || isScruffDragging_ || dizzyTimer_ > 0.0f) {
+        } else if (!settings.enableAnger || isScruffDragging_ || isDizzy) {
             fastTypeAccum_ = 0.0f;
             angerBurstTimer_ = 0.0f;
             angerCooldown_ = std::max(0.0f, angerCooldown_ - dt);
@@ -1142,8 +1142,8 @@ public:
         if (isDouniSkin || isBeagleSkin) {
             bool wantsLoaf = isBeagleSkin
                 ? (!isScruffDragging_ && scruff < 0.08f && (lie > 0.45f || sleepiness > 0.48f))
-                : (!isScruffDragging_ && scruff < 0.08f && dizzy < 0.15f && hunt < 0.22f
-                    && (petHeadIntensity > 0.30f || isCurrentlyPetting_ || petBodyIntensity > 0.35f || sleepiness > 0.48f));
+                : (!isScruffDragging_ && scruff < 0.08f && (isDizzy || (dizzy < 0.15f && hunt < 0.22f
+                    && (petHeadIntensity > 0.30f || isCurrentlyPetting_ || petBodyIntensity > 0.35f || sleepiness > 0.48f))));
             douniLoafBlend.target = (!isBeagleSkin && wantsLoaf) ? 1.0f : 0.0f;
             douniLoafBlend.step(dt, 52.0f, 13.5f);
             bool typingNow = (douniSlapTimer > 0.04f || !activeKeys.empty());

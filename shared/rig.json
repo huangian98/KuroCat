@@ -22,6 +22,10 @@
     "squashWiden": 0.55,
     "lieWiden": 0.03
   },
+  "revivePrompt": {
+    "revivePromptY": 52,
+    "revivePromptHeight": 22
+  },
   "hairGrowth": {
     "creamX": 108, "creamY": 17, "creamWidth": 144, "creamHeight": 30,
     "scalpHalfWidth": 26, "scalpTop": -29, "scalpHeight": 16
