@@ -36,4 +36,9 @@ kurocat_snack_clam:
 kurocat_snack_clam_size:
     .long .L_clam_end - kurocat_snack_clam
 
+.global kurocat_release_notes
+kurocat_release_notes:
+    .incbin "ReleaseNotes.md"
+    .byte 0
+
 .section .note.GNU-stack,"",%progbits

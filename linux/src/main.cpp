@@ -28,6 +28,9 @@
 #include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
+#include "../../shared/ReleaseNotes.hpp"
+
+extern "C" const char kurocat_release_notes[];
 #include "KeySoundPlayer.hpp"
 #include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
@@ -2496,33 +2499,28 @@ static void showSettingsWindow() {
 
 static void showChangelogDialog() {
     if (!g_app) return;
-    g_app->settings.lastSeenChangelogVersion = APP_VERSION;
-    g_app->settings.save();
-    const int lang = kuro_i18n::clampLanguage(g_app->settings.language);
-    auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
-    std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
-    std::string body = tr(
-        "• 紧急修复与致歉：已移除 v1.7.2 中导致贴边卡死和闪退的「拖到屏幕边缘只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n"
-        "• 稳定性与防护修复：加固 AT-SPI 密码框焦点事件的 GVariant 类型校验，避免畸形 D-Bus 参数引发崩溃。\n\n"
-        "• 保留 v1.7.2 核心改进：AT-SPI 密码框自动闭眼隐私保护、MPRIS 播放器（含浏览器）耳机识别、PangoCairo 字形回退以及 XWayland/OBS/呼噜声与缓存优化。",
-        "• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked past a screen edge in v1.7.2 is automatically returned inside the screen on launch.\n\n"
-        "• Stability Hardening: Added strict GVariant type validation for AT-SPI password focus events to guard against malformed D-Bus arguments.\n\n"
-        "• Kept from v1.7.2: AT-SPI password-field eye closure, MPRIS headphone detection (including browsers), PangoCairo glyph fallback, and XWayland/OBS/purr & cache fixes.",
-        "• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция за краем экрана автоматически возвращается внутрь экрана.\n\n"
-        "• Повышение стабильности: усилена проверка типов GVariant в событиях фокуса AT-SPI для защиты от некорректных сообщений D-Bus.\n\n"
-        "• Сохранено из v1.7.2: закрытие глаз на паролях через AT-SPI, наушники по MPRIS (включая браузеры), подбор шрифтов PangoCairo и исправления XWayland/OBS/звука."
-    );
-    GtkWidget* dlg = gtk_message_dialog_new(
-        nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
-        "%s", heading.c_str());
-    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", body.c_str());
-    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("打开设置", "Open Settings", "Открыть настройки"), GTK_RESPONSE_ACCEPT);
-    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("知道了", "Got It", "Понятно"), GTK_RESPONSE_CLOSE);
-    g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint resp, gpointer) {
-        if (resp == GTK_RESPONSE_ACCEPT) showSettingsWindow();
-        gtk_widget_destroy(GTK_WIDGET(d));
+    const auto body = release_notes::plainText(kurocat_release_notes);
+    GtkWidget* dialog = gtk_dialog_new_with_buttons(
+        T("KuroCat 更新日志", "What's New in KuroCat", "Что нового в KuroCat"), nullptr,
+        GTK_DIALOG_DESTROY_WITH_PARENT, T("打开 GitHub 发布页", "Open GitHub Releases", "Открыть выпуски GitHub"),
+        GTK_RESPONSE_ACCEPT, T("关闭", "Close", "Закрыть"), GTK_RESPONSE_CLOSE, nullptr);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 480, 380);
+    GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    GtkWidget* text = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(text), 14);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text), 14);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), body.c_str(), -1);
+    gtk_container_add(GTK_CONTAINER(scroll), text);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), scroll, TRUE, TRUE, 8);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](GtkDialog* dlg, gint response, gpointer) {
+        if (response == GTK_RESPONSE_ACCEPT) openUrlInBrowser(UPDATE_PAGE_URL);
+        gtk_widget_destroy(GTK_WIDGET(dlg));
     }), nullptr);
-    gtk_widget_show_all(dlg);
+    gtk_widget_show_all(dialog);
 }
 
 static double focusTimerNow() {
@@ -4117,11 +4115,9 @@ int main(int argc, char** argv) {
     app.lastTickTime = nowSeconds();
     startMusicPoller();
     scheduleFrames(desiredFrameIntervalMs(app));
-    if (app.settings.lastSeenChangelogVersion != APP_VERSION) {
-        g_timeout_add(1200, +[](gpointer) -> gboolean {
-            if (g_app) showChangelogDialog();
-            return G_SOURCE_REMOVE;
-        }, nullptr);
+    if (app.settings.lastSeenChangelogVersion == "1.7.2") {
+        app.settings.lastSeenChangelogVersion = APP_VERSION;
+        app.settings.save();
     }
     startAsyncUpdateCheck(false, 2500);
 

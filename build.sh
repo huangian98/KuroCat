@@ -12,6 +12,7 @@ echo "==> Building ${APP_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+cp "$ROOT/Resources/ReleaseNotes.md" "$RES_DIR/ReleaseNotes.md"
 mkdir -p "$RES_DIR/BundledSkins"
 cp "$ROOT/skins/鼠鼠.kurocat" "$ROOT/skins/星际大使.kurocat" "$RES_DIR/BundledSkins/"
 cp "$ROOT/shared/TimerMeow.inc" "$RES_DIR/TimerMeow.inc"

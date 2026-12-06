@@ -59,6 +59,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
+#include "../../shared/ReleaseNotes.hpp"
 #include "KeySoundPlayer.hpp"
 #include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
@@ -109,7 +110,6 @@ constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 3;
 constexpr UINT WM_UPDATE_DOWNLOAD_DONE = WM_APP + 4;
 constexpr UINT WM_REQUEST_QUIT = WM_APP + 5; // posted by a newer / elevated instance that is taking over
 constexpr UINT_PTR TIMER_RENDER = 1;
-constexpr UINT_PTR TIMER_CHANGELOG = 2;
 constexpr int HOTKEY_CLICKTHROUGH_ID = 101;
 UINT g_msgTaskbarCreated = 0;
 
@@ -211,6 +211,7 @@ struct UpdateDownloadResult {
 };
 
 enum class UpdateDialogKind {
+    ReleaseNotes,
     None,
     UpdateAvailable,
     UpToDate,
@@ -285,7 +286,6 @@ struct RenderedPoseSnapshot {
 struct AppState {
     HWND hwnd = nullptr;
     bool isRecreatingHwnd = false;
-    bool changelogPending = false;
     HWND menuOwnerHwnd = nullptr; // Non-NOACTIVATE helper window so TrackPopupMenu from tray NEVER fails!
     HICON trayIcon = nullptr;
     NOTIFYICONDATAW nid = {};
@@ -1557,7 +1557,6 @@ bool recreateCatWindow(AppState& app) {
         return false; // Keep the old, still live HWND if allocation fails.
     }
     KillTimer(old, TIMER_RENDER);
-    KillTimer(old, TIMER_CHANGELOG);
     if (app.sessionNotifyRegistered) WTSUnRegisterSessionNotification(old);
     app.sessionNotifyRegistered = false;
     if (GetCapture() == old) ReleaseCapture();
@@ -1600,7 +1599,6 @@ bool recreateCatWindow(AppState& app) {
     if (app.isVisible)
         ShowWindow(replacement, app.settings.obsCaptureMode == 2 ? SW_SHOW : SW_SHOWNOACTIVATE);
     SetTimer(replacement, TIMER_RENDER, 16, nullptr);
-    if (app.changelogPending) SetTimer(replacement, TIMER_CHANGELOG, 1200, nullptr);
     return true;
 }
 
@@ -5147,9 +5145,21 @@ void showUpdateResultWindow(AppState& app,
         textX, px(20), textW, headH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_HEADING, inst, nullptr);
     if (hHead) SendMessageW(hHead, WM_SETFONT, (WPARAM)app.updateHeadingFont, TRUE);
 
-    HWND hBody = CreateWindowExW(0, L"STATIC", body.c_str(),
-        WS_CHILD | WS_VISIBLE | SS_LEFT | SS_EDITCONTROL | SS_NOPREFIX,
-        textX, px(20) + headH + px(8), textW, bodyH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_BODY, inst, nullptr);
+    HWND hBody = nullptr;
+    if (kind == UpdateDialogKind::ReleaseNotes) {
+        std::wstring lines;
+        for (wchar_t ch : body) {
+            if (ch == L'\n') lines.push_back(L'\r');
+            lines.push_back(ch);
+        }
+        hBody = CreateWindowExW(0, L"EDIT", lines.c_str(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY,
+            textX, px(20) + headH + px(8), textW, bodyH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_BODY, inst, nullptr);
+    } else {
+        hBody = CreateWindowExW(0, L"STATIC", body.c_str(),
+            WS_CHILD | WS_VISIBLE | SS_LEFT | SS_EDITCONTROL | SS_NOPREFIX,
+            textX, px(20) + headH + px(8), textW, bodyH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_BODY, inst, nullptr);
+    }
     if (hBody) SendMessageW(hBody, WM_SETFONT, (WPARAM)app.updateFont, TRUE);
 
     int rightEdge = clientW - px(20);
@@ -5200,35 +5210,19 @@ void showUpdateResultWindow(AppState& app,
 
 void showChangelogWindow(AppState& app) {
     const int lang = app.settings.language;
-    std::string verUtf8;
-    for (wchar_t ch : std::wstring(APP_VERSION)) verUtf8.push_back((char)ch);
-    app.settings.lastSeenChangelogVersion = verUtf8;
-    app.settings.saveToRegistry();
-
-    std::wstring title = (lang == UI_LANG_EN)
-        ? (L"KuroCat v" + std::wstring(APP_VERSION) + L" What's New")
-        : (lang == UI_LANG_RU)
-        ? (L"KuroCat v" + std::wstring(APP_VERSION) + L": что нового")
-        : (L"KuroCat v" + std::wstring(APP_VERSION) + L" \u66F4\u65B0\u65E5\u5FD7");
-    std::wstring heading = (lang == UI_LANG_EN)
-        ? (L"Welcome to KuroCat v" + std::wstring(APP_VERSION))
-        : (lang == UI_LANG_RU)
-        ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
-        : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
-    std::wstring body = pickLang(lang,
-        L"• 紧急修复与致歉：已移除 v1.7.2 中导致贴边卡死和闪退的「拖到屏幕边缘只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n"
-        L"• Windows 稳定性与闪退修复：修复 GDI+ 临时离屏位图缓存复用冲突、绘制缓冲在提交桌面窗口前未提前释放以及设置开关窄列下 clamp 越界问题，并新增本地崩溃诊断日志（%LOCALAPPDATA%\\KuroCat\\crash.log）。\n\n"
-        L"• 保留 v1.7.2 核心改进：密码框自动闭眼隐私保护、系统 SMTC 耳机识别、重绘设置界面、跨 DPI 显示器拖拽与自定义键盘布局及音频修复。",
-        L"• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked past a screen edge in v1.7.2 is automatically returned inside the screen on launch.\n\n"
-        L"• Windows Stability & Crash Fixes: Fixed a GDI+ scratch bitmap cache reuse conflict, scoped offscreen bitmap teardown before UpdateLayeredWindow, fixed switch layout clamp bounds, and added a local crash log (%LOCALAPPDATA%\\KuroCat\\crash.log).\n\n"
-        L"• Kept from v1.7.2: Password-field eye closure, SMTC headphone detection, restyled settings UI, multi-DPI dragging, custom keyboard layout & audio fixes.",
-        L"• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция за краем экрана автоматически возвращается внутрь экрана.\n\n"
-        L"• Исправления стабильности Windows: устранён конфликт переиспользования временных битмапов GDI+, освобождение буфера перед UpdateLayeredWindow и переполнение clamp в настройках, а также добавлен локальный журнал сбоев (%LOCALAPPDATA%\\KuroCat\\crash.log).\n\n"
-        L"• Сохранено из v1.7.2: закрытие глаз на паролях, наушники через SMTC, обновлённые настройки, перетаскивание между мониторами с разным DPI и исправления звука."
-    );
+    HMODULE module = GetModuleHandleW(nullptr);
+    HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(IDR_RELEASE_NOTES), RT_RCDATA);
+    std::wstring body = pickLang(lang, L"可在 GitHub 查看发布说明。", L"Release notes are available on GitHub.",
+                                  L"Описание выпуска доступно на GitHub.");
+    if (resource) {
+        const auto* bytes = static_cast<const char*>(LockResource(LoadResource(module, resource)));
+        if (bytes) body = utf8ToWide(release_notes::plainText({bytes, SizeofResource(module, resource)}));
+    }
+    const auto* title = pickLang(lang, L"KuroCat 更新日志", L"What's New in KuroCat", L"Что нового в KuroCat");
     showUpdateResultWindow(
-        app, UpdateDialogKind::UpToDate, title, heading, body, false, false,
-        L"", pickLang(lang,L"知道了",L"Got It",L"Понятно"), L"", L"");
+        app, UpdateDialogKind::ReleaseNotes, title, title, body, false, true,
+        UPDATE_PAGE_URL, pickLang(lang, L"关闭", L"Close", L"Закрыть"),
+        pickLang(lang, L"打开 GitHub 发布页", L"Open GitHub Releases", L"Открыть выпуски GitHub"), L"");
 }
 
 void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
@@ -6464,11 +6458,6 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER:
             if (wParam == TIMER_RENDER && app && hwnd == app->hwnd) renderIfDue(*app);
-            else if (wParam == TIMER_CHANGELOG && app && hwnd == app->hwnd) {
-                KillTimer(hwnd, TIMER_CHANGELOG);
-                app->changelogPending = false;
-                showChangelogWindow(*app);
-            }
             return 0;
 
         case WM_WTSSESSION_CHANGE:
@@ -7518,13 +7507,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     ShowWindow(app.hwnd, app.settings.obsCaptureMode == 2 ? SW_SHOW : SW_SHOWNOACTIVATE);
     app.nextFrameTime = nowSeconds() + FRAME_INTERVAL;
     SetTimer(app.hwnd, TIMER_RENDER, 16, nullptr);
-    {
-        std::string curVerUtf8;
-        for (wchar_t ch : std::wstring(APP_VERSION)) curVerUtf8.push_back((char)ch);
-        if (app.settings.lastSeenChangelogVersion != curVerUtf8) {
-            app.changelogPending = true;
-            SetTimer(app.hwnd, TIMER_CHANGELOG, 1200, nullptr);
-        }
+    if (app.settings.lastSeenChangelogVersion == "1.7.2") {
+        app.settings.lastSeenChangelogVersion = wideToUtf8(APP_VERSION);
+        app.settings.saveToRegistry();
     }
 
     app.audioPollingEnabled.store(app.settings.autoHeadphonesOnMusic, std::memory_order_relaxed);
