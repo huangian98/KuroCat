@@ -425,6 +425,96 @@ let settling=CatPhysics();settling.lieIntensity.value=1;settling.lieIntensity.ta
 precondition(settling.isChangingLie,"A lying cat still in motion does not count as changing the lie")
 print("PASS: lying down, sitting up and settling count as lie changes; sitting or lying still does not")
 
+// MARK: - Angry cursor swats and bites
+do {
+    let physics = CatPhysics()
+    let left = CGPoint(x: KuroRig.seatX - 65, y: KuroRig.swatCenterY)
+    let right = CGPoint(x: KuroRig.seatX + 65, y: KuroRig.swatCenterY)
+    let outside = CGPoint(x: KuroRig.seatX, y: 40)
+    let scaledFrame = CGRect(x: 33, y: 19, width: 720, height: 640)
+    var input = ScriptedFrameInput(now: 100, activeKeys: [], orderedKeys: [], mouseScreenPos: .zero,
+                                   mouseVelocity: .zero, leftMouseDown: false, rightMouseDown: false,
+                                   lastMouseMoveTime: 100, lastMouseClickTime: 0, lastKeyActivityTime: 0)
+    func tick(_ point: CGPoint, frames: Int = 1) {
+        input.mouseScreenPos = CGPoint(x: scaledFrame.minX + 2 * point.x, y: scaledFrame.maxY - 2 * point.y)
+        for _ in 0..<frames {
+            input.now += 1.0 / 60
+            physics.step(dt: 1.0 / 60, windowFrameInScreen: scaledFrame, scripted: input)
+        }
+    }
+    tick(left, frames: 30)
+    precondition(!physics.cursorSwat.active, "A calm cat should leave the cursor alone")
+    for stroke in 0...4 { physics.hairGrowth.stroke(distance: 70, now: input.now + Double(stroke) / 16) }
+    input.now += 0.25
+    tick(outside, frames: 38)
+    precondition(physics.angerIntensity.value > 0.9 && !physics.cursorSwat.active,
+                 "An angry cat should wait until the cursor comes within reach")
+    tick(left, frames: 6)
+    precondition(physics.cursorSwat.blend(left: true) > 0.95 && physics.cursorSwat.blend(left: false) == 0)
+    precondition(physics.cursorSwat.target == left, "The strike should land at the scaled cursor position")
+    let strike = physics.cursorSwat
+    let strikingFrame = peekFrame(physics)
+    physics.cursorSwat = CursorSwat()
+    let restingFrame = peekFrame(physics)
+    physics.cursorSwat = strike
+    let strikingPixels = pixels(strikingFrame), restingPixels = pixels(restingFrame)
+    let targetIndex = (Int(left.y * 2) * 720 + Int(left.x * 2)) * 4
+    precondition(strikingPixels[targetIndex..<targetIndex + 4] != restingPixels[targetIndex..<targetIndex + 4],
+                 "The seated renderer should put the paw at the cursor")
+    var repeatedSwats = 0
+    var atPeak = true
+    for _ in 0..<60 {
+        tick(left)
+        let atNextPeak = physics.cursorSwat.blend(left: true) > 0.90
+        if atNextPeak && !atPeak { repeatedSwats += 1 }
+        atPeak = atNextPeak
+        precondition(physics.cursorSwat.biteOpen == 0, "Only try to bite near the face")
+    }
+    precondition(repeatedSwats >= 3, "Swats should repeat while the cursor stays within reach")
+    tick(outside, frames: 45)
+    precondition(!physics.cursorSwat.active, "The attack should finish when the cursor leaves reach")
+    tick(right, frames: 6)
+    precondition(physics.cursorSwat.blend(left: false) > 0.95 && physics.cursorSwat.target == right,
+                 "Moving to the opposite side should use the other paw")
+
+    let face = CGPoint(x: KuroRig.seatX + 15, y: KuroRig.biteCenterY)
+    for _ in 0..<40 {
+        tick(face)
+        if physics.cursorSwat.biteOpen > 0.9 { break }
+    }
+    precondition(physics.cursorSwat.biteOpen > 0.9 && physics.cursorSwat.biteLunge.x > 0,
+                 "The cat should open its mouth and lunge toward a cursor near its face")
+    let bite = physics.cursorSwat
+    let bitingPixels = pixels(peekFrame(physics))
+    physics.cursorSwat = CursorSwat()
+    precondition(pixels(peekFrame(physics)) != bitingPixels, "The open bite should render on the seated face")
+    physics.cursorSwat = bite
+    physics.edgePeek = .left
+    tick(right)
+    precondition(!physics.cursorSwat.active, "The head-only peeking pose cannot swat")
+    let priorSkin = RenderSettings.shared.overrideSkin
+    for style in [SkinRenderStyle.douni, .beagle] {
+        var skin = SkinSpec.builtIn(.classicBlack)
+        skin.renderStyle = style
+        RenderSettings.shared.overrideSkin = skin
+        let comic = CatPhysics()
+        let resting = pixels(peekFrame(comic))
+        comic.cursorSwat.step(dt: 0.01, anger: 1, canSwat: true,
+                             cursor: CGPoint(x: KuroRig.swatComicCenterX + 65, y: KuroRig.swatCenterY),
+                             centerX: KuroRig.swatComicCenterX)
+        comic.cursorSwat.step(dt: 0.08, anger: 1, canSwat: true, cursor: nil, centerX: KuroRig.swatComicCenterX)
+        precondition(pixels(peekFrame(comic)) != resting, "The comic pose should also render a reaching paw")
+        comic.cursorSwat.step(dt: 0.24, anger: 1, canSwat: true,
+                             cursor: CGPoint(x: KuroRig.swatComicCenterX, y: KuroRig.biteCenterY),
+                             centerX: KuroRig.swatComicCenterX)
+        comic.cursorSwat.step(dt: 0.08, anger: 1, canSwat: true, cursor: nil, centerX: KuroRig.swatComicCenterX)
+        precondition(comic.cursorSwat.biteOpen > 0.9 && pixels(peekFrame(comic)) != resting,
+                     "The comic pose should also render an open mouth")
+    }
+    RenderSettings.shared.overrideSkin = priorSkin
+    print("PASS: angry swats repeat, stop out of reach, and alternate with bites near the face")
+}
+
 // MARK: - Interactive feeding
 let treatCat = CatPhysics()
 let offerPoint = CatFeeding.tray
