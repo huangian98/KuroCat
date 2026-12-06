@@ -366,6 +366,23 @@ for (file, coat, eye) in templates {
   precondition(far < 200, "Template \(file) drifts from the built-in coat in state \(state): \(far) px")
  }
 }
+let bundledLibrary = SkinLibrary(bundledDirectory: repoRoot.appendingPathComponent("skins"))
+let bundledNames = ["鼠鼠", "星际大使"]
+precondition(bundledLibrary.selectableSkins.prefix(2).map(\.name) == bundledNames)
+for name in bundledNames {
+    let available = bundledLibrary.selectableSkins.first(where: { $0.name == name })!
+    let original = try! SkinSpec.load(contentsOf: repoRoot.appendingPathComponent("skins/\(name).kurocat"))
+    precondition(available.id == original.id && bundledLibrary.skin(id: original.id)?.id == original.id,
+                 "Bundled skin lookup must preserve the original skin ID")
+    precondition(bundledLibrary.selectableSkins.filter { $0.id == original.id }.count == 1,
+                 "Importing the same skin must never add a duplicate choice")
+    RenderSettings.shared.overrideSkin = available
+    let image = frame(.classicBlack, .softAmber, 0)
+    precondition(pixels(image).contains(where: { $0 != 0 }), "Bundled skin must render")
+}
+RenderSettings.shared.overrideSkin = nil
+print("PASS: both bundled skins are selectable and render with their original IDs")
+
 let demo = try! SkinSpec.load(contentsOf: repoRoot.appendingPathComponent("skins/samples/curve-regions-demo.kurocat"))
 precondition(demo.regions.count >= 3 && demo.shape.bodyWidth > 1.2, "Sample skin lost its curve regions / chubby shape")
 RenderSettings.shared.overrideSkin = demo

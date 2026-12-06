@@ -11,12 +11,15 @@ add_executable(KuroCat WIN32
     app.manifest
 )
 
+target_include_directories(KuroCat PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 target_compile_definitions(KuroCat PRIVATE UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0601 WINVER=0x0601)
 if(MSVC)
     target_compile_options(KuroCat PRIVATE /O2 /utf-8 /EHsc /W3 /MT)
     target_link_options(KuroCat PRIVATE /SUBSYSTEM:WINDOWS,6.01)
 else()
-    target_compile_options(KuroCat PRIVATE -O2 -municode)
+    target_compile_options(KuroCat PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-O2;-municode>")
+    set_source_files_properties(resource.rc PROPERTIES COMPILE_OPTIONS "--codepage=65001")
 endif()
 
 target_link_libraries(KuroCat PRIVATE user32 gdi32 gdiplus shell32 advapi32 winhttp wtsapi32 hid ole32 oleaut32 winmm)

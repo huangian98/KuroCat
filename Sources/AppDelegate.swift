@@ -894,16 +894,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = !customActive && settings.coatTheme == coat ? .on : .off
             coatMenu.addItem(item)
         }
-        if !library.skins.isEmpty {
-            coatMenu.addItem(.separator())
-            for skin in library.skins {
-                let item = NSMenuItem(title: library.displayName(for: skin), action: #selector(selectCustomSkin(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = skin.id
-                item.state = settings.customSkin == skin.id ? .on : .off
-                if !skin.author.isEmpty { item.toolTip = tr("作者：\(skin.author)", "Author: \(skin.author)", "Автор: \(skin.author)") }
-                coatMenu.addItem(item)
-            }
+        for skin in library.selectableSkins {
+            let item = NSMenuItem(title: library.displayName(for: skin), action: #selector(selectCustomSkin(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = skin.id
+            item.state = settings.customSkin == skin.id ? .on : .off
+            if !skin.author.isEmpty { item.toolTip = tr("作者：\(skin.author)", "Author: \(skin.author)", "Автор: \(skin.author)") }
+            coatMenu.addItem(item)
         }
         coatMenu.addItem(.separator())
         let importItem = NSMenuItem(title: tr("导入皮肤…", "Import Skin…", "Импорт скина…"), action: #selector(showDressingRoom), keyEquivalent: "")
@@ -1719,7 +1716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func performRenameSkin(id: String) {
-        guard let skin = SkinLibrary.shared.skin(id: id) else { return }
+        guard let skin = SkinLibrary.shared.importedSkin(id: id) else { return }
         let alert = NSAlert()
         alert.messageText = L("重命名皮肤", "Rename Skin", "Переименовать скин")
         alert.informativeText = L("为「\(skin.name)」输入新的名称（最多 40 字）：", "Enter a new name for “\(skin.name)” (up to 40 characters):", "Новое название для «\(skin.name)» (не больше 40 символов):")
@@ -1757,7 +1754,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func performDeleteSkin(id: String) {
-        guard let skin = SkinLibrary.shared.skin(id: id) else { return }
+        guard let skin = SkinLibrary.shared.importedSkin(id: id) else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = L("删除皮肤「\(skin.name)」？", "Delete skin “\(skin.name)”?", "Удалить скин «\(skin.name)»?")
@@ -1774,7 +1771,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             runModalAlert(failed)
             return
         }
-        if CatSettings.shared.customSkin == id { CatSettings.shared.customSkin = "" }
+        if CatSettings.shared.customSkin == id && SkinLibrary.shared.skin(id: id) == nil {
+            CatSettings.shared.customSkin = ""
+        }
         wakeToActive(immediateRedraw: true)
         dressingRoom?.refresh()
         settingsWindow?.refresh()
@@ -1795,7 +1794,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @discardableResult
     private func performBatchDeleteSkins(ids: [String]) -> Bool {
-        let targets = ids.compactMap { SkinLibrary.shared.skin(id: $0) }
+        let targets = ids.compactMap { SkinLibrary.shared.importedSkin(id: $0) }
         guard !targets.isEmpty else { return false }
         let previewNames = targets.prefix(6).map { "• " + SkinLibrary.shared.displayName(for: $0) }.joined(separator: "\n")
         let extra = targets.count > 6
@@ -1816,7 +1815,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let targetIDs = targets.map { $0.id }
         let result = SkinLibrary.shared.removeMany(ids: targetIDs)
-        if result.removed.contains(CatSettings.shared.customSkin) {
+        if result.removed.contains(CatSettings.shared.customSkin),
+           SkinLibrary.shared.skin(id: CatSettings.shared.customSkin) == nil {
             CatSettings.shared.customSkin = ""
         }
         if !result.failed.isEmpty {

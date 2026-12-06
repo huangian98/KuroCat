@@ -8,6 +8,7 @@
 #include <vector>
 #include "../../shared/SkinSpec.hpp"
 #include "../../shared/KeyboardSkinSpec.hpp"
+#include "../BundledSkinResources.h"
 
 inline std::wstring utf8ToWide(const std::string& s) {
     if (s.empty()) return std::wstring();
@@ -97,9 +98,46 @@ struct SkinLibrary {
         std::sort(skins.begin(), skins.end(), [](const SkinSpec& a, const SkinSpec& b) { return a.name < b.name; });
     }
 
-    const SkinSpec* find(const std::string& id) const {
-        for (const auto& s : skins) if (s.id == id) return &s;
+    static const std::vector<SkinSpec>& bundledSkins() {
+        static const auto bundled = [] {
+            std::vector<SkinSpec> result;
+            HMODULE module = GetModuleHandleW(nullptr);
+            for (int id : {IDR_SKIN_SHUSHU, IDR_SKIN_INTERSTELLAR}) {
+                HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(id), RT_RCDATA);
+                if (!resource) continue;
+                const auto* bytes = static_cast<const char*>(LockResource(LoadResource(module, resource)));
+                if (!bytes) continue;
+                SkinSpec skin;
+                std::string error;
+                if (SkinSpec::parse(std::string(bytes, SizeofResource(module, resource)), skin, error))
+                    result.push_back(std::move(skin));
+            }
+            return result;
+        }();
+        return bundled;
+    }
+
+    const SkinSpec* findImported(const std::string& id) const {
+        for (const auto& skin : skins) if (skin.id == id) return &skin;
         return nullptr;
+    }
+
+    const SkinSpec* find(const std::string& id) const {
+        for (const auto& skin : bundledSkins()) if (skin.id == id) return &skin;
+        return findImported(id);
+    }
+
+    std::vector<const SkinSpec*> selectableSkins() const {
+        const auto& bundled = bundledSkins();
+        std::vector<const SkinSpec*> result;
+        result.reserve(bundled.size() + skins.size());
+        for (const auto& skin : bundled) result.push_back(&skin);
+        for (const auto& skin : skins) {
+            const bool alreadyBundled = std::any_of(bundled.begin(), bundled.end(),
+                [&](const auto& entry) { return entry.id == skin.id; });
+            if (!alreadyBundled) result.push_back(&skin);
+        }
+        return result;
     }
 
     // Validates `path`, copies it into the skins folder and returns the new skin's id.
@@ -154,6 +192,10 @@ struct SkinLibrary {
     // Disambiguates duplicate skin names with a short hash suffix so users never confuse them.
     std::string displayName(const SkinSpec& s) const {
         int dup = 0;
+        for (const auto& item : bundledSkins()) {
+            if (item.id == s.id) return s.name;
+            if (item.name == s.name) ++dup;
+        }
         for (const auto& item : skins) if (item.name == s.name) ++dup;
         if (dup > 1 && s.id.size() >= 4) return s.name + " (#" + s.id.substr(0, 4) + ")";
         return s.name;

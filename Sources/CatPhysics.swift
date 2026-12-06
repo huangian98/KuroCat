@@ -284,7 +284,7 @@ final class CatSettings {
     var overrideSkinIris: Bool {
         didSet { UserDefaults.standard.set(overrideSkinIris, forKey: "KuroCat.OverrideSkinIris") }
     }
-    /// Content id of the imported .kurocat skin in use; empty = the built-in coatTheme.
+    /// Content ID of the bundled or imported .kurocat skin in use; empty uses coatTheme.
     var customSkin: String {
         didSet { UserDefaults.standard.set(customSkin, forKey: "KuroCat.CustomSkin") }
     }
@@ -295,7 +295,7 @@ final class CatSettings {
     private var cachedKBRev: Int = -1
     private var cachedKBValue: KeyboardSkinSpec?
 
-    /// The skin the renderer draws: the imported one while its file still exists, else the built-in coat.
+    /// Resolve the selected .kurocat skin, with the built-in coat as a fallback.
     var activeSkin: SkinSpec {
         let lib = SkinLibrary.shared
         let key = customSkin.isEmpty ? "coat:\(coatTheme.rawValue)" : "custom:\(customSkin)"
@@ -2656,7 +2656,20 @@ final class SkinLibrary {
     private(set) var skins: [SkinSpec] = []   // sorted by name
     private(set) var revision: Int = 0
 
-    private init() { reload() }
+    private let bundledSkins: [SkinSpec]
+
+    init(bundledDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("BundledSkins")) {
+        bundledSkins = ["鼠鼠", "星际大使"].compactMap { name in
+            guard let file = bundledDirectory?.appendingPathComponent("\(name).kurocat") else { return nil }
+            return try? SkinSpec.load(contentsOf: file)
+        }
+        reload()
+    }
+
+    var selectableSkins: [SkinSpec] {
+        let bundledIDs = Set(bundledSkins.map(\.id))
+        return bundledSkins + skins.filter { !bundledIDs.contains($0.id) }
+    }
 
     static let customDirectoryKey = "KuroCat.CustomSkinsDirectory"
 
@@ -2692,7 +2705,11 @@ final class SkinLibrary {
     }
 
     func skin(id: String) -> SkinSpec? {
-        id.isEmpty ? nil : skins.first { $0.id == id }
+        bundledSkins.first { $0.id == id } ?? importedSkin(id: id)
+    }
+
+    func importedSkin(id: String) -> SkinSpec? {
+        skins.first { $0.id == id }
     }
 
     /// Validates `url`, copies it into the skins folder and returns the new skin's id.
@@ -2740,9 +2757,10 @@ final class SkinLibrary {
         return (removed, failed)
     }
 
-    /// Display name with short ID suffix when multiple imported skins share the same name.
+    /// Add a short ID to an imported skin when another choice has the same name.
     func displayName(for skin: SkinSpec) -> String {
-        let dupCount = skins.filter { $0.name == skin.name }.count
+        if bundledSkins.contains(where: { $0.id == skin.id }) { return skin.name }
+        let dupCount = selectableSkins.filter { $0.name == skin.name }.count
         if dupCount > 1 {
             return "\(skin.name) (#\(skin.id.prefix(4)))"
         }

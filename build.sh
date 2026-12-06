@@ -12,6 +12,8 @@ echo "==> Building ${APP_NAME}.app..."
 mkdir -p "$MACOS_DIR" "$RES_DIR"
 
 cp "$ROOT/Resources/Info.plist" "$CONTENTS/Info.plist"
+mkdir -p "$RES_DIR/BundledSkins"
+cp "$ROOT/skins/鼠鼠.kurocat" "$ROOT/skins/星际大使.kurocat" "$RES_DIR/BundledSkins/"
 cp "$ROOT/shared/TimerMeow.inc" "$RES_DIR/TimerMeow.inc"
 # Localized Info.plist strings (permission prompt text) for zh-Hans / en / ru.
 for lproj in "$ROOT"/Resources/*.lproj; do

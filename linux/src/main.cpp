@@ -1471,7 +1471,7 @@ static void showDressingRoom() {
 }
 
 static void confirmDeleteSkin(const std::string& id) {
-    const SkinSpec* s = g_app->skins.find(id);
+    const SkinSpec* s = g_app->skins.findImported(id);
     if (!s) return;
     GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
         T("删除皮肤「%s」？", "Delete skin \"%s\"?", "Удалить скин «%s»?"), s->name.c_str());
@@ -1488,7 +1488,7 @@ static void confirmDeleteSkin(const std::string& id) {
         showMessage(GTK_MESSAGE_ERROR, T("删除失败", "Delete failed", "Не удалось удалить"), TS("无法删除 " + path, "Couldn't delete " + path, "Не удалось удалить " + path));
         return;
     }
-    if (g_app->settings.customSkin == id) selectCustomSkin(*g_app, "");
+    if (g_app->settings.customSkin == id && !g_app->skins.find(id)) selectCustomSkin(*g_app, "");
     refreshDressingRoom(*g_app);
     refreshSettingsWindow(*g_app);
 }
@@ -1620,7 +1620,8 @@ static void confirmBatchDeleteSkins() {
 
     std::vector<std::string> failed;
     std::vector<std::string> removed = app.skins.removeMany(selectedIds, &failed);
-    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end()) {
+    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end() &&
+        !app.skins.find(app.settings.customSkin)) {
         selectCustomSkin(app, "");
     }
     if (!failed.empty()) {
@@ -1672,9 +1673,10 @@ static void refreshSettingsWindow(LinuxApp& app) {
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"));
         int sel = (int)app.settings.coatTheme;
-        for (size_t i = 0; i < app.skins.skins.size(); ++i) {
-            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), app.skins.skins[i].name.c_str());
-            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) sel = 4 + (int)i;
+        const auto choices = app.skins.selectableSkins();
+        for (size_t i = 0; i < choices.size(); ++i) {
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), choices[i]->name.c_str());
+            if (choices[i]->id == app.settings.customSkin) sel = 4 + (int)i;
         }
         gtk_combo_box_set_active(GTK_COMBO_BOX(app.setCoatCombo), sel);
     }
@@ -1759,7 +1761,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
         gtk_widget_set_tooltip_text(app.setSkinsDirLabel, SkinLibrary::dir().c_str());
     }
     if (app.setDeleteSkinBtn) {
-        bool hasCustom = !app.settings.customSkin.empty() && app.skins.find(app.settings.customSkin) != nullptr;
+        bool hasCustom = !app.settings.customSkin.empty() && app.skins.findImported(app.settings.customSkin) != nullptr;
         gtk_widget_set_sensitive(app.setDeleteSkinBtn, hasCustom ? TRUE : FALSE);
     }
     if (app.setBatchDeleteSkinBtn) {
@@ -1932,9 +1934,11 @@ static void showSettingsWindow() {
                 g_app->settings.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue :
                     (coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse :
                     (coat == CatCoatTheme::Shorthair ? EyeColorTheme::ReferenceHazel : EyeColorTheme::WarmAmber));
-            } else if ((size_t)(idx - 4) < g_app->skins.skins.size()) {
+            } else {
+                const auto choices = g_app->skins.selectableSkins();
+                if ((size_t)(idx - 4) >= choices.size()) return;
                 g_app->settings.overrideSkinIris = false;
-                g_app->settings.customSkin = g_app->skins.skins[idx - 4].id;
+                g_app->settings.customSkin = choices[idx - 4]->id;
             }
             g_app->settings.save();
             updateInputShape(*g_app);
@@ -2824,11 +2828,10 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         addCoat(tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"), CatCoatTheme::Siamese);
         addCoat(tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"), CatCoatTheme::Shorthair);
         addCoat(tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"), CatCoatTheme::OrangeWhite);
-        if (!app.skins.skins.empty()) gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
-        for (const SkinSpec& s : app.skins.skins) {
-            GtkWidget* it = gtk_check_menu_item_new_with_label(s.name.c_str());
-            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), app.settings.customSkin == s.id);
-            g_object_set_data_full(G_OBJECT(it), "skin-id", g_strdup(s.id.c_str()), g_free);
+        for (const auto* skin : app.skins.selectableSkins()) {
+            GtkWidget* it = gtk_check_menu_item_new_with_label(skin->name.c_str());
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), app.settings.customSkin == skin->id);
+            g_object_set_data_full(G_OBJECT(it), "skin-id", g_strdup(skin->id.c_str()), g_free);
             g_signal_connect(it, "activate", G_CALLBACK(+[](GtkMenuItem* item, gpointer) {
                 selectCustomSkin(*g_app, (const char*)g_object_get_data(G_OBJECT(item), "skin-id"));
             }), nullptr);

@@ -1902,7 +1902,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         if activeTab == 0 {
             addCard(rows: 9) { card, rh in
                 // Row 0: Cat Skin + inline Rename / Delete (only when custom skin active)
-                let hasCustomActive = !s.customSkin.isEmpty && SkinLibrary.shared.skin(id: s.customSkin) != nil
+                let hasCustomActive = SkinLibrary.shared.importedSkin(id: s.customSkin) != nil
                 card.addSubview(makeLabel(tr("猫咪皮肤", "Cat Skin", "Скин кота"), yPos: 3, width: 80))
                 let popup = NSPopUpButton(frame: NSRect(x: 104, y: 9, width: hasCustomActive ? 248 : 360, height: 24), pullsDown: false)
                 skinIds = []
@@ -1910,7 +1910,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                     popup.addItem(withTitle: coat.localizedName)
                     skinIds.append("coat:\(coat.rawValue)")
                 }
-                for sk in SkinLibrary.shared.skins {
+                for sk in SkinLibrary.shared.selectableSkins {
                     popup.addItem(withTitle: SkinLibrary.shared.displayName(for: sk))
                     skinIds.append("custom:\(sk.id)")
                 }

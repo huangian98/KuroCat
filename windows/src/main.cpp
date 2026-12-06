@@ -177,7 +177,7 @@ enum MenuCmd : UINT {
     CMD_BATCH_DELETE_SKINS,
     CMD_LANG_RU,
     CMD_TIMER_BASE,
-    CMD_SKIN_SELECT_BASE = 4000,  // + index into AppState::skins.skins
+    CMD_SKIN_SELECT_BASE = 4000,  // + index into selectable skins
     CMD_SKIN_DELETE_BASE = 5000,
     CMD_KB_SELECT_BASE = 6000,    // + index into AppState::kbLibrary.skins
     CMD_KB_DELETE_BASE = 7000,
@@ -2244,7 +2244,7 @@ static std::optional<std::wstring> promptText(HWND owner, const wchar_t* title, 
 }
 
 bool promptRenameSkin(AppState& app, const std::string& id) {
-    const SkinSpec* s = app.skins.find(id);
+    const SkinSpec* s = app.skins.findImported(id);
     if (!s) return false;
     const int lang = app.settings.language;
     const auto name = promptText(app.settingsWnd ? app.settingsWnd : app.menuOwnerHwnd,
@@ -2270,7 +2270,7 @@ bool promptRenameSkin(AppState& app, const std::string& id) {
 }
 
 void confirmDeleteSkin(AppState& app, const std::string& id) {
-    const SkinSpec* s = app.skins.find(id);
+    const SkinSpec* s = app.skins.findImported(id);
     if (!s) return;
     const int lang = app.settings.language;
     const std::wstring name = utf8ToWide(s->name);
@@ -2286,7 +2286,7 @@ void confirmDeleteSkin(AppState& app, const std::string& id) {
                     pickLang(lang, L"删除失败", L"Delete Failed", L"Не удалось удалить"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
         return;
     }
-    if (app.settings.customSkin == removing) { app.settings.customSkin.clear(); app.settings.saveToRegistry(); }
+    if (app.settings.customSkin == removing && !app.skins.find(removing)) { app.settings.customSkin.clear(); app.settings.saveToRegistry(); }
     refreshDressingRoom(app);
     refreshSettingsWindow(app);
 }
@@ -2479,7 +2479,8 @@ void confirmBatchDeleteSkins(AppState& app) {
 
     std::vector<std::string> failed;
     std::vector<std::string> removed = app.skins.removeMany(st.selectedIds, &failed);
-    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end()) {
+    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end() &&
+        !app.skins.find(app.settings.customSkin)) {
         app.settings.customSkin.clear();
         app.settings.saveToRegistry();
     }
@@ -3689,7 +3690,7 @@ void rebuildCombosAndSync(AppState& app) {
     const int lang = app.settings.language;
     auto tr = [&](const wchar_t* zh, const wchar_t* eng, const wchar_t* ru) -> const wchar_t* { return pickLang(lang, zh, eng, ru); };
 
-    // Coat / Skin combo (6 built-in + imported)
+    // Coat / Skin combo
     HWND coatCb = GetDlgItem(hwnd, ID_COAT_COMBO);
     if (coatCb) {
         SendMessageW(coatCb, CB_RESETCONTENT, 0, 0);
@@ -3703,14 +3704,15 @@ void rebuildCombosAndSync(AppState& app) {
         };
         for (int i = 0; i < 6; ++i) SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)builtins[i]);
         int sel = (int)app.settings.coatTheme;
-        for (size_t i = 0; i < app.skins.skins.size(); ++i) {
-            SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)utf8ToWide(app.skins.displayName(app.skins.skins[i])).c_str());
-            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) {
+        const auto choices = app.skins.selectableSkins();
+        for (size_t i = 0; i < choices.size(); ++i) {
+            SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)utf8ToWide(app.skins.displayName(*choices[i])).c_str());
+            if (choices[i]->id == app.settings.customSkin) {
                 sel = 6 + (int)i;
             }
         }
         SendMessageW(coatCb, CB_SETCURSEL, (WPARAM)sel, 0);
-        bool hasCustom = !app.settings.customSkin.empty() && app.skins.find(app.settings.customSkin) != nullptr;
+        bool hasCustom = !app.settings.customSkin.empty() && app.skins.findImported(app.settings.customSkin) != nullptr;
         if (HWND hRen = GetDlgItem(hwnd, ID_BTN_RENAME_SKIN)) {
             EnableWindow(hRen, hasCustom ? TRUE : FALSE);
             InvalidateRect(hRen, nullptr, TRUE);
@@ -4334,8 +4336,10 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                             case CatCoatTheme::Dazed:        app->settings.eyeTheme = EyeColorTheme::SoftAmber; break;
                             case CatCoatTheme::Tabby:        app->settings.eyeTheme = EyeColorTheme::OliveGold; break;
                         }
-                    } else if ((size_t)(sel - 6) < app->skins.skins.size()) {
-                        app->settings.customSkin = app->skins.skins[sel - 6].id;
+                    } else {
+                        const auto choices = app->skins.selectableSkins();
+                        if ((size_t)(sel - 6) >= choices.size()) break;
+                        app->settings.customSkin = choices[sel - 6]->id;
                     }
                     app->settings.saveToRegistry();
                     refreshDressingRoom(*app);
@@ -5566,13 +5570,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::OrangeWhite), CMD_COAT_ORANGE_WHITE, tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Dazed), CMD_COAT_DAZED, tr(L"\u5446\u732B", L"Dazed Cat", L"Растерянный кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Tabby), CMD_COAT_TABBY, tr(L"\u72F8\u82B1\u732B", L"Tabby Cat", L"Полосатый кот"));
-    size_t listed = std::min<size_t>(app.skins.skins.size(), CMD_SKIN_RANGE);
-    if (listed) AppendMenuW(coatMenu, MF_SEPARATOR, 0, nullptr);
-    for (size_t i = 0; i < listed; ++i) {
-        const SkinSpec& s = app.skins.skins[i];
+    const auto choices = app.skins.selectableSkins();
+    const auto selectableCount = std::min<size_t>(choices.size(), CMD_SKIN_RANGE);
+    for (size_t i = 0; i < selectableCount; ++i) {
+        const SkinSpec& s = *choices[i];
         AppendMenuW(coatMenu, MF_STRING | (app.settings.customSkin == s.id ? MF_CHECKED : 0),
                     CMD_SKIN_SELECT_BASE + (UINT)i, utf8ToWide(app.skins.displayName(s)).c_str());
     }
+    const auto listed = std::min<size_t>(app.skins.skins.size(), CMD_SKIN_RANGE);
     if (listed) {
         AppendMenuW(coatMenu, MF_SEPARATOR, 0, nullptr);
         HMENU renameMenu = CreatePopupMenu();
@@ -5910,10 +5915,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
             quitApp(app);
             break;
         default:
-            if (cmd >= CMD_SKIN_SELECT_BASE && cmd < CMD_SKIN_SELECT_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_SELECT_BASE < app.skins.skins.size()) {
-                app.settings.overrideSkinIris = false;
-                app.settings.customSkin = app.skins.skins[cmd - CMD_SKIN_SELECT_BASE].id;
-                app.settings.saveToRegistry();
+            if (cmd >= CMD_SKIN_SELECT_BASE && cmd < CMD_SKIN_SELECT_BASE + CMD_SKIN_RANGE) {
+                const auto choices = app.skins.selectableSkins();
+                const size_t index = cmd - CMD_SKIN_SELECT_BASE;
+                if (index < choices.size()) {
+                    app.settings.overrideSkinIris = false;
+                    app.settings.customSkin = choices[index]->id;
+                    app.settings.saveToRegistry();
+                }
             } else if (cmd >= CMD_SKIN_DELETE_BASE && cmd < CMD_SKIN_DELETE_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_DELETE_BASE < app.skins.skins.size()) {
                 confirmDeleteSkin(app, app.skins.skins[cmd - CMD_SKIN_DELETE_BASE].id);
             } else if (cmd >= CMD_SKIN_RENAME_BASE && cmd < CMD_SKIN_RENAME_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_RENAME_BASE < app.skins.skins.size()) {

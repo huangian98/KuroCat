@@ -16,6 +16,11 @@
 #include "../../shared/SkinSpec.hpp"
 #include "../../shared/KeyboardSkinSpec.hpp"
 
+extern "C" {
+extern const char kurocat_shushu_skin[];
+extern const char kurocat_interstellar_skin[];
+}
+
 struct SkinLibrary {
     std::vector<SkinSpec> skins; // sorted by name
 
@@ -85,9 +90,40 @@ struct SkinLibrary {
         std::sort(skins.begin(), skins.end(), [](const SkinSpec& a, const SkinSpec& b) { return a.name < b.name; });
     }
 
-    const SkinSpec* find(const std::string& id) const {
-        for (const auto& s : skins) if (s.id == id) return &s;
+    static const std::vector<SkinSpec>& bundledSkins() {
+        static const auto bundled = [] {
+            std::vector<SkinSpec> result;
+            for (const char* bytes : {kurocat_shushu_skin, kurocat_interstellar_skin}) {
+                SkinSpec skin;
+                std::string error;
+                if (SkinSpec::parse(bytes, skin, error)) result.push_back(std::move(skin));
+            }
+            return result;
+        }();
+        return bundled;
+    }
+
+    const SkinSpec* findImported(const std::string& id) const {
+        for (const auto& skin : skins) if (skin.id == id) return &skin;
         return nullptr;
+    }
+
+    const SkinSpec* find(const std::string& id) const {
+        for (const auto& skin : bundledSkins()) if (skin.id == id) return &skin;
+        return findImported(id);
+    }
+
+    std::vector<const SkinSpec*> selectableSkins() const {
+        const auto& bundled = bundledSkins();
+        std::vector<const SkinSpec*> result;
+        result.reserve(bundled.size() + skins.size());
+        for (const auto& skin : bundled) result.push_back(&skin);
+        for (const auto& skin : skins) {
+            const bool alreadyBundled = std::any_of(bundled.begin(), bundled.end(),
+                [&](const auto& entry) { return entry.id == skin.id; });
+            if (!alreadyBundled) result.push_back(&skin);
+        }
+        return result;
     }
 
     // Validates `path`, copies it into the skins folder and returns the new skin's id.
