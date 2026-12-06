@@ -3,18 +3,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chanke17/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/chanke17/KuroCat?style=flat-square&color=16161A&label=Release" alt="Latest Release"/></a>
-  <a href="https://github.com/chanke17/KuroCat/releases"><img src="https://img.shields.io/github/downloads/chanke17/KuroCat/total?style=flat-square&color=16161A&label=Downloads" alt="Total Downloads"/></a>
+  <a href="https://github.com/huangian98/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/huangian98/KuroCat?style=flat-square&color=16161A&label=Release" alt="Latest Release"/></a>
+  <a href="https://github.com/huangian98/KuroCat/releases"><img src="https://img.shields.io/github/downloads/huangian98/KuroCat/total?style=flat-square&color=16161A&label=Downloads" alt="Total Downloads"/></a>
   <a href="https://github.com/chanke17/KuroCat/stargazers"><img src="https://img.shields.io/github/stars/chanke17/KuroCat?style=flat-square&color=16161A&label=Stars" alt="GitHub Stars"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanke17/KuroCat?style=flat-square&color=16161A" alt="MIT License"/></a>
-  <a href="https://signpath.io/"><img src="https://img.shields.io/badge/Code%20Signing-SignPath.io-16161A?style=flat-square" alt="Code Signing by SignPath.io"/></a>
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <b>简体中文</b> · <a href="README.ru.md">Русский</a>
   <br/>
-  <a href="https://github.com/chanke17/KuroCat/releases/latest"><b>GitHub 下载</b></a> ·
-  <a href="https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L">国内高速下载</a> ·
+  <a href="https://github.com/huangian98/KuroCat/releases/latest"><b>下载鼠鼠版</b></a> ·
+  <a href="https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L">上游版国内高速下载</a> ·
   <a href="https://kurocat.cc/">官网试玩</a> ·
   <a href="https://workshop.kurocat.cc/">皮肤工坊</a> ·
   <a href="https://kurocat.cc/obs-guide/">OBS 直播指南</a>
@@ -67,7 +66,7 @@ KuroCat 是一只蹲在桌面上、守着小键盘和鼠标的小黑猫。它会
 - **皮肤与统计**：内置经典小黑猫 / 挖煤暹罗猫 / 美短 / 橘白猫 / 狸花猫，支持导入社区 `.kurocat` 皮肤与 `.kurokb` 键盘；3 套键盘配色、6+ 种瞳色、5 档尺寸，自带今日击键数与实时 KPM。
 - **计时器与番茄钟**：从桌宠右键菜单或托盘／菜单栏打开「计时器」，可快捷开始 5、15 或 30 分钟倒计时，也可输入 `h:mm` 时长。在「番茄钟设置」中可修改专注、休息时长及长休息前的轮数。在「计时器」中可启动秒表、将秒表归零，或切换数字与指针时钟。单击时钟可暂停或继续，暂停时会显示灰色时钟。时钟外壳使用键盘底色，表盘使用鼠标外壳的颜色，数字或指针使用键盘强调色。拎起桌宠时猫会用嘴叼住时钟。计时结束后小猫每三秒叫一次。可在「计时器 → 闹钟静音」关闭声音。单击时钟可停止猫叫并自动进入番茄钟的下一阶段。休息时，时钟会显示小巧的「摸鱼时间」标记，底部摆放四个鱼形零食，并避开键盘。双击时钟可结束当前倒计时或整个番茄钟。
 - **三种界面语言**：简体中文 / English / Русский，三端均可在「设置 → 语言」中切换。
-- **自动更新校验**：应用内更新只安装 SHA-256 与 GitHub Release 公布值一致的安装包（国内镜像仅作为更快的下载源）。
+- **自动更新校验**：应用内更新只安装 SHA-256 与 GitHub Release 公布值一致的安装包。
 
 <details>
 <summary><b>内置皮肤 6 态预览</b></summary>
@@ -91,7 +90,9 @@ KuroCat 是一只蹲在桌面上、守着小键盘和鼠标的小黑猫。它会
 
 ## 快速安装与使用
 
-前往 **[GitHub Releases](https://github.com/chanke17/KuroCat/releases/latest)**（或 [国内高速直链](https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L)）下载对应平台安装包：
+前往 **[GitHub Releases](https://github.com/huangian98/KuroCat/releases/latest)** 下载最新鼠鼠版。
+
+[鼠鼠版 v1.7.3](https://github.com/huangian98/KuroCat/releases/tag/v1.7.3-shushu) 的 macOS 安装包采用 ad hoc 签名，Windows 可执行文件未签名。
 
 ### macOS (Apple Silicon & Intel 通用 · macOS 11+)
 1. 下载 `KuroCat-macOS-universal.zip` 解压，将 `KuroCat.app` 拖入「应用程序」打开（常驻顶部菜单栏，不占 Dock）。
@@ -110,7 +111,7 @@ open KuroCat.app
 </details>
 
 ### Windows (Windows 7 SP1 / 8 / 10 / 11 x64)
-1. 下载单文件 `KuroCat-Windows-x64.exe`（约 **802 KB**，零运行时依赖），双击即用，常驻右下角系统托盘。
+1. 下载单文件 `KuroCat-Windows-x64.exe`（零运行时依赖），双击即用，常驻右下角系统托盘。
 2. 开启「完全鼠标穿透」后可通过以下任意方式操作：
    - 全局快捷键 **`Ctrl + Alt + Shift + P`** 一键切换穿透；
    - 按住 **`Alt`** 键临时解锁（可右键菜单或左键拖动）；
@@ -173,9 +174,9 @@ cmake -B build && cmake --build build --config Release
 
 ---
 
-## 代码签名政策（Code signing policy）
+## 上游项目的代码签名政策
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).（由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 颁发。）签名范围、团队角色与隐私政策见 [代码签名政策](docs/CODE_SIGNING_POLICY.md#代码签名政策)。
+[原版 KuroCat](https://github.com/chanke17/KuroCat) 由 [SignPath.io](https://about.signpath.io/) 提供代码签名，证书由 [SignPath Foundation](https://signpath.org/) 颁发。详见[上游代码签名政策](https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md)。该政策不适用于鼠鼠版。
 
 ---
 
@@ -206,9 +207,7 @@ KuroCat/
 ## 隐私与代码签名
 
 - **隐私承诺**：KuroCat 的所有键鼠硬件信号**仅在本地内存实时驱动桌宠动画与计数**，**绝不记录按键内容、绝不写日志**；除检查更新外无任何联网行为，源码完全开源可审计。
-- **Code Signing Policy**：Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-  - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
-  - **Approvers**: Repository owner (`chanke17`).
+- **上游代码签名**：参见[原版项目的签名政策](https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md)。
 
 ## 赞赏支持
 

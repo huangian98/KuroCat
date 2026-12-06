@@ -3,18 +3,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chanke17/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/chanke17/KuroCat?style=flat-square&color=16161A&label=Release" alt="Latest Release"/></a>
-  <a href="https://github.com/chanke17/KuroCat/releases"><img src="https://img.shields.io/github/downloads/chanke17/KuroCat/total?style=flat-square&color=16161A&label=Downloads" alt="Total Downloads"/></a>
+  <a href="https://github.com/huangian98/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/huangian98/KuroCat?style=flat-square&color=16161A&label=Release" alt="Latest Release"/></a>
+  <a href="https://github.com/huangian98/KuroCat/releases"><img src="https://img.shields.io/github/downloads/huangian98/KuroCat/total?style=flat-square&color=16161A&label=Downloads" alt="Total Downloads"/></a>
   <a href="https://github.com/chanke17/KuroCat/stargazers"><img src="https://img.shields.io/github/stars/chanke17/KuroCat?style=flat-square&color=16161A&label=Stars" alt="GitHub Stars"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanke17/KuroCat?style=flat-square&color=16161A" alt="MIT License"/></a>
-  <a href="https://signpath.io/"><img src="https://img.shields.io/badge/Code%20Signing-SignPath.io-16161A?style=flat-square" alt="Code Signing by SignPath.io"/></a>
 </p>
 
 <p align="center">
   <b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ru.md">Русский</a>
   <br/>
-  <a href="https://github.com/chanke17/KuroCat/releases/latest"><b>Download</b></a> ·
-  <a href="https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L">Mirror (faster in mainland China)</a> ·
+  <a href="https://github.com/huangian98/KuroCat/releases/latest"><b>Download Shushu</b></a> ·
+  <a href="https://kurocat-download.app.workbuddy.host/?sharecode=JVAABIVZ7L">Upstream mirror (faster in mainland China)</a> ·
   <a href="https://kurocat.cc/en/">Live demo</a> ·
   <a href="https://workshop.kurocat.cc/">Skin Workshop</a> ·
   <a href="https://kurocat.cc/obs-guide/">OBS guide</a>
@@ -67,7 +66,7 @@ KuroCat is a black cat that sits on your desktop in front of a tiny keyboard and
 - **Skins & stats** — built-in Classic Black, Siamese, American Shorthair, Orange & White and Brown Mackerel Tabby, plus community `.kurocat` skins and `.kurokb` keyboards. 3 keyboard themes, 6+ eye colors, 5 sizes, a daily keystroke counter and live KPM.
 - **Timer & Pomodoro** — open **Timer** from the pet or tray/menu bar. Start a 5-, 15-, or 30-minute countdown or enter a duration in `h:mm`. In **Pomodoro Settings**, choose focus and break lengths and how many rounds precede a long break. Choose **Start Stopwatch** for a count-up timer with a reset control. Click the clock to pause or resume it. A paused clock stays visible in gray. Choose a digital or analogue clock from **Timer**. The case uses the keyboard’s base color, the face uses the mouse’s body color, and the digits or hands use the accent color. It hangs from the cat’s mouth when lifted. When time runs out, the cat meows every three seconds. Choose **Timer → Mute Alarm** for a silent alarm. Click the clock once to silence it and automatically start the next Pomodoro phase. During breaks, a small, keyboard-colored **Break time** sign and four fish treats appear at the base of the clock, clear of the keyboard. Double-click the clock to end the current countdown or the entire Pomodoro session.
 - **Three UI languages** — 简体中文 / English / Русский, in **Settings → Language** on every platform.
-- **Verified updates** — the in-app updater installs a release only when its SHA-256 matches the digest GitHub publishes for it (the China mirror is just a faster download source).
+- **Verified updates** — the in-app updater installs a release only when its SHA-256 matches the digest GitHub publishes for it.
 
 <details>
 <summary><b>Built-in skins — 6-state previews</b></summary>
@@ -91,7 +90,9 @@ KuroCat is a black cat that sits on your desktop in front of a tiny keyboard and
 
 ## Download & Run
 
-Grab the latest pre-built binaries from **[GitHub Releases](https://github.com/chanke17/KuroCat/releases/latest)**:
+Download the latest Shushu build from **[GitHub Releases](https://github.com/huangian98/KuroCat/releases/latest)**.
+
+[Shushu v1.7.3](https://github.com/huangian98/KuroCat/releases/tag/v1.7.3-shushu) is ad-hoc signed on macOS; its Windows executable is unsigned.
 
 ### macOS (Universal: Apple Silicon & Intel · macOS 11+)
 1. Download `KuroCat-macOS-universal.zip`, unzip, and drag `KuroCat.app` into **Applications** (menu bar app, no Dock icon).
@@ -110,7 +111,7 @@ open KuroCat.app
 </details>
 
 ### Windows (Windows 7 SP1 / 8 / 10 / 11 x64)
-1. Download the single-file `KuroCat-Windows-x64.exe` (~**802 KB**, zero external runtime dependencies). Double-click to run; lives in the system tray.
+1. Download the single-file `KuroCat-Windows-x64.exe` (zero external runtime dependencies). Double-click to run; lives in the system tray.
 2. While **Full Click-Through** is active, exit or open the menu anytime via:
    - Global hotkey: **`Ctrl + Alt + Shift + P`**;
    - Temporary unlock: hold **`Alt`** and right-click / drag the cat;
@@ -172,9 +173,9 @@ Supports **Ubuntu 20.04+ / Debian 11+ / Deepin / UOS / Kylin / Arch / Fedora**:
 
 ---
 
-## Code signing policy
+## Upstream code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See the [Code signing policy](docs/CODE_SIGNING_POLICY.md) for what is signed, team roles and the privacy policy.
+The [original KuroCat project](https://github.com/chanke17/KuroCat) uses [SignPath.io](https://about.signpath.io/) with a certificate from [SignPath Foundation](https://signpath.org/). See the [upstream code signing policy](https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md). This policy does not apply to Shushu builds.
 
 ---
 
@@ -206,9 +207,7 @@ KuroCat/
 ## Privacy & Code Signing
 
 - **Privacy**: All keyboard and mouse signals are processed **strictly in local memory in real time**—no keystrokes are ever logged or saved. Aside from checking for updates, KuroCat makes zero network requests.
-- **Code Signing Policy**: Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-  - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
-  - **Approvers**: Repository owner (`chanke17`).
+- **Upstream code signing**: See the [original project's policy](https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md).
 
 ## Support KuroCat
 

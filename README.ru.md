@@ -3,17 +3,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chanke17/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/chanke17/KuroCat?style=flat-square&color=16161A&label=Release" alt="Последний релиз"/></a>
-  <a href="https://github.com/chanke17/KuroCat/releases"><img src="https://img.shields.io/github/downloads/chanke17/KuroCat/total?style=flat-square&color=16161A&label=Downloads" alt="Всего загрузок"/></a>
+  <a href="https://github.com/huangian98/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/huangian98/KuroCat?style=flat-square&color=16161A&label=Release" alt="Последний релиз"/></a>
+  <a href="https://github.com/huangian98/KuroCat/releases"><img src="https://img.shields.io/github/downloads/huangian98/KuroCat/total?style=flat-square&color=16161A&label=Downloads" alt="Всего загрузок"/></a>
   <a href="https://github.com/chanke17/KuroCat/stargazers"><img src="https://img.shields.io/github/stars/chanke17/KuroCat?style=flat-square&color=16161A&label=Stars" alt="Звёзды на GitHub"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanke17/KuroCat?style=flat-square&color=16161A" alt="Лицензия MIT"/></a>
-  <a href="https://signpath.io/"><img src="https://img.shields.io/badge/Code%20Signing-SignPath.io-16161A?style=flat-square" alt="Подпись кода — SignPath.io"/></a>
 </p>
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>Русский</b>
   <br/>
-  <a href="https://github.com/chanke17/KuroCat/releases/latest"><b>Скачать</b></a> ·
+  <a href="https://github.com/huangian98/KuroCat/releases/latest"><b>Скачать Shushu</b></a> ·
   <a href="https://kurocat.cc/en/">Демо в браузере</a> ·
   <a href="https://workshop.kurocat.cc/">Мастерская скинов</a> ·
   <a href="https://kurocat.cc/obs-guide/">Гайд по OBS</a>
@@ -66,7 +65,7 @@ KuroCat — чёрный кот, который сидит на рабочем �
 - **Скины и статистика** — встроенные окрасы (классический чёрный, сиамский, американский короткошёрстный, рыже-белый, полосатый табби) плюс скины `.kurocat` и клавиатуры `.kurokb` от сообщества. 3 темы клавиатуры, 6+ цветов глаз, 5 размеров, счётчик нажатий за день и KPM в реальном времени.
 - **Таймер и Помодоро** — откройте «Таймер» в меню питомца, трея или строки меню. Выберите 5, 15 или 30 минут либо укажите время в формате `ч:мм`. В настройках Помодоро можно изменить длительность работы, перерывов и число раундов до длинного перерыва. В меню «Таймер» можно запустить и сбросить секундомер или выбрать цифровые и аналоговые часы. Щелчок по часам ставит отсчёт на паузу или возобновляет его. На паузе часы остаются видимыми и становятся серыми. Корпус часов повторяет основной цвет клавиатуры, циферблат — цвет корпуса мыши, а цифры и стрелки — акцентный цвет. Питомец держит часы в зубах, когда вы его поднимаете. По окончании кот мяукает каждые три секунды. В меню «Таймер» можно отключить звук будильника. Щёлкните по часам, чтобы выключить звук и автоматически запустить следующий этап Помодоро. Во время перерыва появляются небольшая надпись «Перерыв» и четыре рыбных лакомства у основания часов. Они не перекрывают клавиатуру. Двойной щелчок по часам завершает таймер или весь сеанс Помодоро.
 - **Три языка интерфейса** — 简体中文 / English / Русский, переключаются в **Настройки → Язык** на всех платформах.
-- **Проверенные обновления** — встроенный апдейтер устанавливает релиз, только если его SHA-256 совпадает с хешем, который публикует GitHub (зеркало для Китая — просто более быстрый источник загрузки).
+- **Проверенные обновления** — встроенный апдейтер устанавливает релиз, только если его SHA-256 совпадает с хешем, который публикует GitHub.
 
 <details>
 <summary><b>Шесть состояний встроенных скинов</b></summary>
@@ -90,7 +89,9 @@ KuroCat — чёрный кот, который сидит на рабочем �
 
 ## Скачать и запустить
 
-Готовые сборки — в **[GitHub Releases](https://github.com/chanke17/KuroCat/releases/latest)**:
+Скачайте последнюю сборку Shushu из раздела **[GitHub Releases](https://github.com/huangian98/KuroCat/releases/latest)**.
+
+В [Shushu v1.7.3](https://github.com/huangian98/KuroCat/releases/tag/v1.7.3-shushu) пакет для macOS подписан ad hoc, а исполняемый файл для Windows не подписан.
 
 ### macOS (Universal: Apple Silicon и Intel · macOS 11+)
 1. Скачайте `KuroCat-macOS-universal.zip`, распакуйте и перетащите `KuroCat.app` в **Программы** (приложение живёт в строке меню, без значка в Dock).
@@ -109,7 +110,7 @@ open KuroCat.app
 </details>
 
 ### Windows (Windows 7 SP1 / 8 / 10 / 11 x64)
-1. Скачайте один файл `KuroCat-Windows-x64.exe` (~**802 КБ**, без внешних зависимостей). Запустите двойным щелчком — программа живёт в системном трее.
+1. Скачайте один файл `KuroCat-Windows-x64.exe` (без внешних зависимостей). Запустите двойным щелчком — программа живёт в системном трее.
 2. Пока включён **полный пропуск кликов**, выйти из него или открыть меню можно так:
    - глобальная комбинация: **`Ctrl + Alt + Shift + P`**;
    - временно: зажмите **`Alt`** и нажмите правой кнопкой / перетащите кота;
@@ -171,9 +172,9 @@ cmake -B build && cmake --build build --config Release
 
 ---
 
-## Code signing policy
+## Политика подписи кода исходного проекта
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Что подписывается, роли команды и политика конфиденциальности описаны в [Code signing policy](docs/CODE_SIGNING_POLICY.md).
+Для [исходного проекта KuroCat](https://github.com/chanke17/KuroCat) подпись предоставляет [SignPath.io](https://about.signpath.io/), а сертификат выдаёт [SignPath Foundation](https://signpath.org/). См. [политику подписи исходного проекта](https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md). Она не распространяется на сборки Shushu.
 
 ---
 
@@ -205,9 +206,7 @@ KuroCat/
 ## Приватность и подпись кода
 
 - **Приватность**: все сигналы клавиатуры и мыши обрабатываются **только локально в памяти и в реальном времени** — нажатия нигде не записываются и не сохраняются. Кроме проверки обновлений, KuroCat не делает никаких сетевых запросов.
-- **Политика подписи кода**: бесплатную подпись кода предоставляет [SignPath.io](https://signpath.io/), сертификат — [SignPath Foundation](https://signpath.org/).
-  - **Коммиттеры и ревьюеры**: мейнтейнеры `chanke17/KuroCat` (воспроизводимая сборка через GitHub Actions).
-  - **Утверждающие**: владелец репозитория (`chanke17`).
+- **Подпись кода исходного проекта**: см. [политику подписи](https://github.com/chanke17/KuroCat/blob/main/docs/CODE_SIGNING_POLICY.md).
 
 ## Поддержать KuroCat
 
