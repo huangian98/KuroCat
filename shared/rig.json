@@ -22,6 +22,10 @@
     "squashWiden": 0.55,
     "lieWiden": 0.03
   },
+  "hairGrowth": {
+    "creamX": 108, "creamY": 17, "creamWidth": 144, "creamHeight": 30,
+    "scalpHalfWidth": 26, "scalpTop": -29, "scalpHeight": 16
+  },
   "timerClock": {
     "_doc": "Digital clock dimensions in desktop canvas units. Segment order is top, upper right, lower right, bottom, lower left, upper left, middle.",
     "x": 305,

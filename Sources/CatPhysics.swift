@@ -571,6 +571,38 @@ struct GamepadPose {
     }
 }
 
+struct HairGrowth {
+    private(set) var isBald = false
+    private var lastStroke: CFTimeInterval = -1
+    private var excessDistance: CGFloat = 0
+
+    mutating func stroke(distance: CGFloat, now: CFTimeInterval) {
+        guard !isBald else { return }
+        let elapsed = now - lastStroke
+        lastStroke = now
+        guard elapsed > 0 && elapsed <= 0.12 else {
+            excessDistance = 0
+            return
+        }
+
+        // Accumulate only distance above a gentle petting pace (canvas points/second).
+        excessDistance = max(0, excessDistance + distance - 350 * CGFloat(elapsed))
+        isBald = excessDistance >= 185
+    }
+
+    mutating func applyCreamIfDue(now: CFTimeInterval) -> Bool {
+        // Stroke tracking stops while bald, so lastStroke marks when the coat was lost.
+        guard isBald, now >= lastStroke + 210 else { return false }
+        return applyCream()
+    }
+
+    mutating func applyCream() -> Bool {
+        guard isBald else { return false }
+        self = HairGrowth()
+        return true
+    }
+}
+
 final class CatPhysics {
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
@@ -673,7 +705,7 @@ final class CatPhysics {
     var scruffSwingY = Spring1D(0)    // vertical inertia while dragged (+ = stretches down when lifted up, - = floats up when dropped)
     var scruffTailSwing = Spring1D(0) // looser secondary tail whip/billow while dragged
     var lieIntensity = Spring1D(0)    // 0 = sitting, 1 = lying cozily on keyboard while idle
-    var angerIntensity = Spring1D(0)  // 0 = calm, 1 = angry from very fast typing
+    var angerIntensity = Spring1D(0)  // 0 = calm, 1 = angry
     var dizzyIntensity = Spring1D(0)  // 0 = clear, 1 = dizzy spiral eyes + slumped beside keyboard
     /// True while the cat lies down or sits up; a cat lying still (asleep) is not changing.
     var isChangingLie: Bool {
@@ -788,6 +820,7 @@ final class CatPhysics {
     private var blinkTimer: CGFloat = 0
 
     // Petting state
+    var hairGrowth = HairGrowth()
     private(set) var petHeadIntensity: CGFloat = 0  // 0..1 -> happy closed lime lines
     private(set) var petBodyIntensity: CGFloat = 0  // 0..1 -> blissful half-squint
     private(set) var totalPetSessions: Int = UserDefaults.standard.integer(forKey: "KuroCat.PetCount")
@@ -1108,7 +1141,7 @@ final class CatPhysics {
 
     /// Called by the overlay window when cursor strokes across the cat's head or body.
     func registerPetStroke(canvasPoint: CGPoint, delta: CGFloat, isHead: Bool, at timestamp: CFTimeInterval? = nil) {
-        guard CatSettings.shared.petInteraction else { return }
+        guard CatSettings.shared.petInteraction, !hairGrowth.isBald else { return }
         let now = timestamp ?? CACurrentMediaTime()
         lastPetTime = now
         petCursorCanvasPos = canvasPoint
@@ -1116,6 +1149,9 @@ final class CatPhysics {
 
         let energy = min(delta / 26.0, 0.35)
         if isHead {
+            if CatSettings.shared.activeSkin.renderStyle != .beagle {
+                hairGrowth.stroke(distance: delta, now: now)
+            }
             petHeadIntensity = min(1.0, petHeadIntensity + energy + 0.08)
             petBodyIntensity = max(petBodyIntensity, petHeadIntensity * 0.6)
         } else {
@@ -1198,8 +1234,20 @@ final class CatPhysics {
         let curLastMouseClick = scripted?.lastMouseClickTime ?? engine.lastMouseClickTime
         let curLastKeyTime = scripted?.lastKeyActivityTime ?? engine.lastKeyActivityTime
 
+        if hairGrowth.applyCreamIfDue(now: now) {
+            lastPetTime = now
+            sparkles.append(PurrSparkle(position: CGPoint(x: CatPhysics.seatAnchor.x, y: 88),
+                                       velocity: CGPoint(x: 0, y: -24), isSleepZ: false))
+        }
+        let isBald = hairGrowth.isBald
+
         // 1. Decay petting intensity gracefully when hand stops moving
-        if now - lastPetTime > 0.28 {
+        if isBald {
+            petHeadIntensity = 0
+            petBodyIntensity = 0
+            isCurrentlyPetting = false
+            petStrokeAccumulator = 0
+        } else if now - lastPetTime > 0.28 {
             petHeadIntensity = max(0, petHeadIntensity - dt * 1.4)
             petBodyIntensity = max(0, petBodyIntensity - dt * 1.2)
             if petHeadIntensity < 0.05 && petBodyIntensity < 0.05 {
@@ -1227,7 +1275,7 @@ final class CatPhysics {
         hadGamepad = gamepadConnected
         let lastAnyActivity = max(max(curLastKeyTime, curLastMouseMove), max(lastPetTime,lastGamepadActivity))
         let alwaysHunt = CatSettings.shared.alwaysHunt
-        let idleSeconds = !alwaysHunt && lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
+        let idleSeconds = !isBald && !alwaysHunt && lastAnyActivity > 0 ? (now - lastAnyActivity) : 0
         if activeKeys.isEmpty && idleSeconds > 42 && !isYawning && !hasYawnedThisIdle {
             isYawning = true
             hasYawnedThisIdle = true
@@ -1275,7 +1323,11 @@ final class CatPhysics {
         // 2b. Fast Mouse Movement -> Hunting / Stalking Mode (dilated round boba pupils + low crouch!)
         // Sustained > 10s of rapid mouse shaking -> Dizzy spiral eyes & slump beside keyboard!
         let mouseSpeed = hypot(curMouseVel.dx, curMouseVel.dy)
-        if alwaysHunt {
+        if isBald {
+            huntIntensity.target = 0
+            fastMouseDuration = 0
+            dizzyTimer = 0
+        } else if alwaysHunt {
             huntIntensity.target = 1
             fastMouseDuration = 0
             dizzyTimer = 0
@@ -1291,7 +1343,7 @@ final class CatPhysics {
         huntIntensity.step(dt: dt, stiffness: 85, damping: 16)
         let hunt = max(0, min(1, huntIntensity.value))
 
-        if !alwaysHunt && !isScruffDragging && dizzyTimer <= 0 && hunt > 0.42 {
+        if !isBald && !alwaysHunt && !isScruffDragging && dizzyTimer <= 0 && hunt > 0.42 {
             fastMouseDuration += dt
             if fastMouseDuration >= 10.0 {
                 dizzyTimer = 6.0
@@ -1386,7 +1438,9 @@ final class CatPhysics {
 
         // Low-frequency episodic anger: ~3.2s of brisk typing (>= 260 KPM) triggers a brief ~4.2s grumpy burst,
         // followed by a ~28s cooldown so fast typists get occasional cute anger without staying angry non-stop!
-        if !CatSettings.shared.enableAnger || isScruffDragging || dizzyTimer > 0 {
+        if isBald {
+            angerIntensity.target = 1
+        } else if !CatSettings.shared.enableAnger || isScruffDragging || dizzyTimer > 0 {
             fastTypeAccum = 0
             angerBurstTimer = 0
             angerCooldown = max(0, angerCooldown - dt)
@@ -2923,6 +2977,13 @@ enum KuroRig {
     static let lieSquash: CGFloat = 0.42
     static let squashWiden: CGFloat = 0.55
     static let lieWiden: CGFloat = 0.03
+    static let creamX: CGFloat = 108.0
+    static let creamY: CGFloat = 17.0
+    static let creamWidth: CGFloat = 144.0
+    static let creamHeight: CGFloat = 30.0
+    static let scalpHalfWidth: CGFloat = 26.0
+    static let scalpTop: CGFloat = -29.0
+    static let scalpHeight: CGFloat = 16.0
 
     static let gamepadHitHalfWidth: CGFloat = 62.0
     static let gamepadHitTop: CGFloat = -28.0

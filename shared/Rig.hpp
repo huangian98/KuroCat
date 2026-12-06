@@ -24,6 +24,13 @@ constexpr float PlaneDepth = 27.5f;
 constexpr float LieSquash = 0.42f;
 constexpr float SquashWiden = 0.55f;
 constexpr float LieWiden = 0.03f;
+constexpr float CreamX = 108.0f;
+constexpr float CreamY = 17.0f;
+constexpr float CreamWidth = 144.0f;
+constexpr float CreamHeight = 30.0f;
+constexpr float ScalpHalfWidth = 26.0f;
+constexpr float ScalpTop = -29.0f;
+constexpr float ScalpHeight = 16.0f;
 
 constexpr float GamepadHitHalfWidth = 62.0f;
 constexpr float GamepadHitTop = -28.0f;

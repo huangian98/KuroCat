@@ -484,6 +484,16 @@ static void updateInputShape(LinuxApp& app) {
         cairo_rectangle_int_t area{left, top, right - left, bottom - top};
         cairo_region_union_rectangle(reg, &area);
     }
+    if (app.physics.hairGrowth.isBald()) {
+        const int left = (int)std::floor(kurorig::CreamX * s);
+        const int top = (int)std::floor(kurorig::CreamY * s);
+        cairo_rectangle_int_t cream = {
+            left, top,
+            (int)std::ceil((kurorig::CreamX + kurorig::CreamWidth) * s) - left,
+            (int)std::ceil((kurorig::CreamY + kurorig::CreamHeight) * s) - top
+        };
+        cairo_region_union_rectangle(reg, &cream);
+    }
     gtk_widget_input_shape_combine_region(app.window, reg);
     cairo_region_destroy(reg);
 }
@@ -3138,6 +3148,7 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
         app.timerClockBounds = clockBounds;
         updateInputShape(app);
     }
+    CatRenderer::drawHairCream(cr, app.physics, app.settings);
     cairo_restore(cr);
     return FALSE;
 }
@@ -3169,6 +3180,16 @@ static void dismissEditBoxOnOutsideClick(LinuxApp& app) {
 
 static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
     auto& app = *g_app;
+    if (evt->button == 1 && evt->type == GDK_BUTTON_PRESS && !app.settings.isEditMode
+        && (!app.settings.fullClickThrough || app.clickThroughTemporarilyUnlocked)
+        && app.physics.hairGrowth.isBald() && app.winW > 0 && app.winH > 0
+        && isHairCreamPoint(evt->x / app.winW * CatPhysics::CanvasWidth,
+                            evt->y / app.winH * CatPhysics::CanvasHeight)
+        && app.physics.hairGrowth.applyCream()) {
+        updateInputShape(app);
+        gtk_widget_queue_draw(app.drawArea);
+        return TRUE;
+    }
     if (evt->button == 1 && app.timerClockSeconds >= 0 && app.timerClockBounds
         && app.winW > 0 && app.winH > 0
         && (app.settings.isEditMode || !app.settings.fullClickThrough || app.clickThroughTemporarilyUnlocked)) {
@@ -3758,6 +3779,7 @@ static gboolean onFrameTick(gpointer) {
     const int winX = logicalX * cursorScale, winY = logicalY * cursorScale;
     const int winW = g_app->winW * cursorScale, winH = g_app->winH * cursorScale;
 
+    const bool wasBald = g_app->physics.hairGrowth.isBald();
     // Petting detection using global cursor position (works in Smart AND Full Click-Through modes!)
     if (!obsHidden && g_app->input.hasExactCursorPosition() &&
         !g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 && winW > 0 && winH > 0) {
@@ -3770,13 +3792,15 @@ static gboolean onFrameTick(gpointer) {
             Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, g_app->settings.flipHorizontal, g_app->settings.rotationDeg);
             CatHitZone zone = CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
             g_app->physics.updateTailHover(&cp);
-            if (zone == CatHitZone::Head) {
+            const bool overCream = g_app->physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
+            if (zone == CatHitZone::Head && !g_app->settings.isEditMode && !overCream) {
                 bool skipPetForHunt = ((activeSkin(*g_app).renderStyle == SkinRenderStyle::Douni || activeSkin(*g_app).renderStyle == SkinRenderStyle::Beagle)
                     && g_app->physics.huntIntensity.value > 0.20f);
                 if (!skipPetForHunt && g_app->hasLastHover) {
                     float d = std::hypot(cp.x - g_app->lastHoverCanvas.x, cp.y - g_app->lastHoverCanvas.y);
                     if (d > 1.2f && d < 80.0f) {
-                        g_app->physics.registerPetStroke(cp, d, true, g_app->settings);
+                        g_app->physics.registerPetStroke(cp, d, true, g_app->settings,
+                                                        activeSkin(*g_app).renderStyle != SkinRenderStyle::Beagle);
                         if (g_app->physics.totalPetSessions != g_app->lastSavedPetSessions) {
                             g_app->lastSavedPetSessions = g_app->physics.totalPetSessions;
                             CatSettings::saveStats(g_app->statsDay, g_app->input.totalKeystrokesToday, g_app->physics.totalPetSessions);
@@ -3816,7 +3840,7 @@ static gboolean onFrameTick(gpointer) {
                                    g_app->physics.scruffDizzyIntensity.value);
     g_app->physics.skinSwap.update(curSkin, dt, g_app->settings.skinSwapAnimation);
     const bool gamepadPoseChanged = wasHoldingGamepad != g_app->physics.holdsGamepad();
-    if (gamepadPoseChanged) updateInputShape(*g_app);
+    if (gamepadPoseChanged || wasBald != g_app->physics.hairGrowth.isBald()) updateInputShape(*g_app);
 
     // Idle dirty-check: skip gtk_widget_queue_draw when completely static to achieve 0fps idle redraw.
     struct RenderedPoseSnapshot {
@@ -3839,6 +3863,7 @@ static gboolean onFrameTick(gpointer) {
         size_t floatingKeycaps = 0, tabletTrail = 0;
         bool skinSwapping = false;
         bool clockShaking = false;
+        bool isBald = false;
     };
     static RenderedPoseSnapshot s_lastDrawn;
 
@@ -3857,6 +3882,7 @@ static gboolean onFrameTick(gpointer) {
     const guint want = desiredFrameIntervalMs(*g_app, clockShaking);
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
+        || s_lastDrawn.isBald != ph.hairGrowth.isBald()
         || want < 50 || s_lastDrawn.clockShaking
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH
@@ -3894,6 +3920,7 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.winW = winW; s_lastDrawn.winH = winH;
         s_lastDrawn.skinId = curSkin.id; s_lastDrawn.kbSkinId = kbId;
         s_lastDrawn.skinSwapping = ph.isSkinSwapping();
+        s_lastDrawn.isBald = ph.hairGrowth.isBald();
         s_lastDrawn.scale = st.scale; s_lastDrawn.rotationDeg = st.rotationDeg;
         s_lastDrawn.flipHorizontal = st.flipHorizontal;
         s_lastDrawn.isEditMode = st.isEditMode;

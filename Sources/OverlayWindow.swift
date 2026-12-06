@@ -14,6 +14,7 @@ private struct RenderedPose {
         let whiteOutline: Bool
         let overrideSkinIris: Bool
         let tabletActive: Bool
+        let isBald: Bool
     }
 
     struct Appearance: Equatable {
@@ -90,7 +91,8 @@ private struct RenderedPose {
             rotationDeg: settings.rotationDeg,
             whiteOutline: settings.whiteOutline,
             overrideSkinIris: settings.overrideSkinIris,
-            tabletActive: tabletActive
+            tabletActive: tabletActive,
+            isBald: physics.hairGrowth.isBald
         )
         appearance = Appearance(
             foreground: fgAppearance,
@@ -420,6 +422,7 @@ final class CatCanvasView: NSView {
             timerClockBounds = bounds
         }
         if timerClockBounds != oldBounds { updateHoverAndClickThrough() }
+        CatRenderer.drawHairCream(in: ctx, physics: physics)
         if toastActive, let text = toastText {
             drawToastPill(in: ctx, text: text, alpha: toastProgress)
         }
@@ -538,8 +541,10 @@ final class CatCanvasView: NSView {
         let zone = CatRenderer.hitTest(point: catPt, physics: physics, showPermissionPill: showPill)
         physics.updateTailHover(canvasPoint: catPt)
 
+        let overCream = physics.hairGrowth.isBald && CatRenderer.creamRect.contains(pt)
+
         // Petting triggers strictly on the cat's head (never on keyboard or torso)!
-        if zone == .head {
+        if zone == .head && !overCream {
             let skipPetForHunt = ((CatSettings.shared.activeSkin.renderStyle == .douni || CatSettings.shared.activeSkin.renderStyle == .beagle) && physics.huntIntensity.value > 0.20)
             if !skipPetForHunt, let prev = lastHoverCanvasPt {
                 let delta = hypot(catPt.x - prev.x, catPt.y - prev.y)
@@ -563,11 +568,13 @@ final class CatCanvasView: NSView {
             }
             setCursorIfNeeded(.arrow)
         } else {
-            let shouldIgnore = (zone == .none)
+            let shouldIgnore = zone == .none && !overCream
             if win.ignoresMouseEvents != shouldIgnore {
                 win.ignoresMouseEvents = shouldIgnore
             }
-            if zone == .head || zone == .body {
+            if overCream {
+                setCursorIfNeeded(.pointingHand)
+            } else if zone == .head || zone == .body {
                 setCursorIfNeeded(.openHand)
             } else if zone == .permissionPill {
                 setCursorIfNeeded(.pointingHand)
@@ -593,10 +600,18 @@ final class CatCanvasView: NSView {
         onUserInteraction?()
         pendingDoubleClickToggle = false
         guard let win = window else { return }
-        if let alarmPoint = canvasPoint(fromScreenPoint: win.convertPoint(toScreen: event.locationInWindow)),
-           hitsTimerClock(at: alarmPoint) {
-            onTimerClockClick?(event.clickCount)
-            return
+        if let point = canvasPoint(fromScreenPoint: win.convertPoint(toScreen: event.locationInWindow)) {
+            if !CatSettings.shared.isEditMode, CatRenderer.creamRect.contains(point),
+               (!CatSettings.shared.fullClickThrough || event.modifierFlags.contains(.option)),
+               physics.hairGrowth.applyCream() {
+                needsDisplay = true
+                updateHoverAndClickThrough()
+                return
+            }
+            if hitsTimerClock(at: point) {
+                onTimerClockClick?(event.clickCount)
+                return
+            }
         }
 
         let screenPt = NSEvent.mouseLocation

@@ -415,6 +415,28 @@ public:
         draw(g, physics, settings, skin, KeyboardSkinSpec::builtInTheme((int)settings.keyboardTheme));
     }
 
+    static void drawHairCream(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings) {
+        if (!physics.hairGrowth.isBald() || settings.isEditMode) return;
+        using namespace Gdiplus;
+        constexpr float x = kurorig::CreamX, y = kurorig::CreamY;
+        constexpr float midY = y + kurorig::CreamHeight * 0.5f;
+        GraphicsPath button, jar;
+        addRoundedRect(button, x, y, kurorig::CreamWidth, kurorig::CreamHeight, 8);
+        addRoundedRect(jar, x + 9, midY - 2, 16, 9, 3);
+        SolidBrush dark(Color(255, 41, 35, 56)), cream(Color(255, 254, 229, 212));
+        SolidBrush lid(Color(255, 201, 242, 128)), ink(Color(255, 255, 255, 255));
+        g.FillPath(&dark, &button);
+        g.FillPath(&cream, &jar);
+        g.FillRectangle(&lid, x + 8, midY - 7, 18.0f, 4.0f);
+
+        Font font(L"Segoe UI", 11.0f, FontStyleBold, UnitPixel);
+        StringFormat format;
+        format.SetLineAlignment(StringAlignmentCenter);
+        const wchar_t* label = kuro_i18n::pick(settings.language, L"涂抹生发霜", L"Apply hair cream", L"Нанести крем");
+        RectF labelBounds(x + 33, y, kurorig::CreamWidth - 37, kurorig::CreamHeight);
+        g.DrawString(label, -1, &font, labelBounds, &format, &ink);
+    }
+
     // True while draw() re-enters itself to paint the seated pose underneath a fading scruff-lift pose.
     static bool& seatedOnlyPass() { static bool v = false; return v; }
 
@@ -3145,6 +3167,32 @@ private:
         g.Restore(st);
     }
 
+    static void drawBaldScalp(Gdiplus::Graphics& g, Pt origin = {0, 0}, float sx = 1, float sy = 1) {
+        using namespace Gdiplus;
+        const float w = kurorig::ScalpHalfWidth;
+        const float top = kurorig::ScalpTop;
+        const float h = kurorig::ScalpHeight;
+        const float edge = top + h * 0.78f;
+        GraphicsState st = g.Save();
+        g.TranslateTransform(origin.x, origin.y);
+        g.ScaleTransform(sx, sy);
+        GraphicsPath scalp;
+        addQuadBezier(scalp, {-w, edge}, {0, top - h * 0.78f}, {w, edge});
+        addQuadBezier(scalp, {w, edge}, {0, top + h * 1.35f}, {-w, edge});
+        scalp.CloseFigure();
+        SolidBrush skin(Color(255, 234, 171, 153));
+        g.FillPath(&skin, &scalp);
+
+        GraphicsPath shine;
+        addQuadBezier(shine, {-w * 0.42f, top + h * 0.32f},
+                      {-w * 0.15f, top + h * 0.12f}, {w * 0.15f, top + h * 0.22f});
+        Pen highlight(Color(255, 255, 219, 202), 2.0f);
+        highlight.SetStartCap(LineCapRound);
+        highlight.SetEndCap(LineCapRound);
+        g.DrawPath(&highlight, &shine);
+        g.Restore(st);
+    }
+
     static void drawHeadFeatures(Gdiplus::Graphics& g, Pt center, const CatPhysics& physics, EyeColorTheme eyeTheme, const SkinSpec& skin,
                                  float scruffStartle = 0.0f, float scruffWide = 0.0f, bool overrideSkinIris = false) {
         using namespace Gdiplus;
@@ -3156,8 +3204,14 @@ private:
         float yawRad = physics.headYaw.value * kurorig::YawPerUnit;
         float pitchRad = physics.headPitch.value * kurorig::PitchPerUnit;
 
+        if (physics.hairGrowth.isBald()) drawBaldScalp(g, {0, 0}, std::min(1.0f, skin.shape.cheekFullness));
+
         if (isDazed(skin)) {
             drawDazedFace(g, physics, eyeTheme, yawRad, pitchRad, skin, scruffStartle, scruffWide);
+            if (physics.hairGrowth.isBald()) {
+                drawDouniAngerVein(g, {kurorig::ScalpHalfWidth, kurorig::ScalpTop},
+                                   0.18f, std::min(1.0f, physics.angerIntensity.value));
+            }
             g.Restore(st);
             return;
         }
@@ -5410,6 +5464,7 @@ private:
             { 376.0f, 474.0f }, 98.0f, 78.0f,
             isPet ? 0.34f * petAmt : 0.0f
         );
+        if (physics.hairGrowth.isBald()) drawBaldScalp(g, {380, 472}, 292.0f / 48, 144.0f / 37);
 
         // 7. Bold dark curved closed-eye lines (︶ ︶)
         {
@@ -5646,6 +5701,8 @@ private:
             setRound(hp);
             g.DrawPath(&hp, &headPath);
         }
+
+        if (physics.hairGrowth.isBald()) drawBaldScalp(g, {headCX, headCY}, headRX / 48, headRY / 37);
 
         // 8. Huge Watery Anime Boba Eyes (v1_06 full wide open <-> v1_05 flat half-lidded!)
         Color irisColor = isDouni
@@ -6407,6 +6464,8 @@ private:
 
                 // 2c. ONE Continuous Soft Plump Oval Head + Both Ears Path (zero boxy corners, zero seams!)
                 drawV2UnifiedHeadAndEars(lg, earLagX, earFlare, cream, taupe, ink, catLW, anger);
+
+                if (physics.hairGrowth.isBald()) drawBaldScalp(lg, {607, 274}, 3.5f, 2.7f);
 
                 // 2d. Expressive circular boba eyes (normal / hunting starry dilated / dizzy spinning spirals / angry slanted V-brows)
                 float gazeX = poseOverride ? 0.0f : physics.eyeGaze.x.value;

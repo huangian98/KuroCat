@@ -235,6 +235,7 @@ struct RenderedPoseSnapshot {
     bool showStats = false;
     int language = 0;
     bool isMusicPlaying = false;
+    bool isBald = false;
     int gamepadFrame = -1;
     bool passwordFieldFocused = false;
     bool foregroundBlocksKeys = false;
@@ -247,7 +248,7 @@ struct RenderedPoseSnapshot {
     int headX10 = 0, headY10 = 0;
     int leftPawY10 = 0, rightPawY10 = 0, thirdPawY10 = 0;
     int breath100 = 0, blink100 = 0, sleep100 = 0;
-    int tail10 = 0, purr100 = 0, happy100 = 0;
+    int tail10 = 0, purr100 = 0, happy100 = 0, anger100 = 0;
     int sparkleCount = 0, zzzCount = 0, noteCount = 0;
     int music100 = 0, musicPhase20 = 0, marquee20 = 0;
     int skinSwapMs = -1;
@@ -261,14 +262,14 @@ struct RenderedPoseSnapshot {
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
                passwordFieldFocused == o.passwordFieldFocused &&
-               isMusicPlaying == o.isMusicPlaying && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
+               isMusicPlaying == o.isMusicPlaying && isBald == o.isBald && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
                activeKeyCount == o.activeKeyCount && activeKeyHash == o.activeKeyHash &&
                totalKeystrokesToday == o.totalKeystrokesToday && totalPetSessions == o.totalPetSessions &&
                headX10 == o.headX10 && headY10 == o.headY10 &&
                leftPawY10 == o.leftPawY10 && rightPawY10 == o.rightPawY10 && thirdPawY10 == o.thirdPawY10 &&
                breath100 == o.breath100 && blink100 == o.blink100 && sleep100 == o.sleep100 &&
-               tail10 == o.tail10 && purr100 == o.purr100 && happy100 == o.happy100 &&
+               tail10 == o.tail10 && purr100 == o.purr100 && happy100 == o.happy100 && anger100 == o.anger100 &&
                sparkleCount == o.sparkleCount && zzzCount == o.zzzCount && noteCount == o.noteCount &&
                music100 == o.music100 && musicPhase20 == o.musicPhase20 && marquee20 == o.marquee20 &&
                skinSwapMs == o.skinSwapMs;
@@ -6309,8 +6310,10 @@ void tickAndRender(AppState& app) {
         // A single non-finite value would otherwise make every later frame draw nothing (the cat
         // "vanishes" until restart). Rebuild the pose but keep the session statistics.
         int pets = app.physics.totalPetSessions;
+        HairGrowth hairGrowth = app.physics.hairGrowth;
         app.physics = CatPhysics();
         app.physics.totalPetSessions = pets;
+        app.physics.hairGrowth = hairGrowth;
     }
     app.physics.skinSwap.update(curSkin, dt, app.settings.skinSwapAnimation);
 
@@ -6335,12 +6338,14 @@ void tickAndRender(AppState& app) {
                 Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, app.settings.flipHorizontal, app.settings.rotationDeg);
                 CatHitZone zone = CatRenderer::hitTest(cp, app.physics, activeSkin(app));
                 app.physics.updateTailHover(&cp);
-                if (zone == CatHitZone::Head) {
+                const bool overCream = app.physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
+                if (zone == CatHitZone::Head && !overCream) {
                     bool skipPetForHunt = ((curSkin.renderStyle == SkinRenderStyle::Douni || curSkin.renderStyle == SkinRenderStyle::Beagle) && app.physics.huntIntensity.value > 0.20f);
                     if (!skipPetForHunt && app.hasLastHover) {
                         float d = std::hypot(cp.x - app.lastHoverCanvas.x, cp.y - app.lastHoverCanvas.y);
                         if (d > 1.2f && d < 80.0f) {
-                            app.physics.registerPetStroke(cp, d, true, app.settings);
+                            app.physics.registerPetStroke(cp, d, true, app.settings,
+                                                           curSkin.renderStyle != SkinRenderStyle::Beagle);
                             if (app.physics.totalPetSessions != app.lastSavedPetSessions) {
                                 app.lastSavedPetSessions = app.physics.totalPetSessions;
                                 CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
@@ -6360,7 +6365,7 @@ void tickAndRender(AppState& app) {
                 const bool overClock = app.timerClockSeconds >= 0
                     && app.timerClockBounds && app.timerClockBounds->contains(rawCp.x, rawCp.y);
                 bool clickThrough = !holdClickable && ((app.settings.fullClickThrough && !altHeld)
-                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None && !overClock));
+                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None && !overClock && !overCream));
                 setClickThrough(app.hwnd, clickThrough);
             }
         } else {
@@ -6405,6 +6410,7 @@ void tickAndRender(AppState& app) {
     curPose.showStats = app.settings.showMouseBadges;
     curPose.language = app.settings.language;
     curPose.isMusicPlaying = app.physics.isMusicPlaying;
+    curPose.isBald = app.physics.hairGrowth.isBald();
     curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
     curPose.passwordFieldFocused = app.physics.passwordFieldFocused;
@@ -6430,6 +6436,7 @@ void tickAndRender(AppState& app) {
     curPose.tail10 = (int)std::lround(app.physics.tailTip.x.value * 10.0f + app.physics.tailPhase * 10.0f);
     curPose.purr100 = (int)std::lround(app.physics.petHeadIntensity * 100.0f);
     curPose.happy100 = (int)std::lround(app.physics.petBodyIntensity * 100.0f);
+    curPose.anger100 = (int)std::lround(app.physics.angerIntensity.value * 100.0f);
     curPose.sparkleCount = (int)app.physics.sparkles.size();
     curPose.music100 = (int)std::lround(app.physics.musicIntensity * 100.0f);
     curPose.musicPhase20 = (app.physics.musicIntensity > 0.01f) ? (int)std::lround(app.physics.musicPhase * 20.0f) : 0;
@@ -6467,7 +6474,7 @@ void tickAndRender(AppState& app) {
                                                             carry, clockGrip, app.focusTimer.isBreak(), app.timerClockPaused,
                                                             alarmElapsed);
         }
-
+        CatRenderer::drawHairCream(g, app.physics, app.settings);
         g.Flush(Gdiplus::FlushIntentionSync);
     }
     if (app.settings.obsCaptureMode == 2) {
@@ -6707,6 +6714,16 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 int h = std::max(1, (int)(wr.bottom - wr.top));
                 POINT cur = {};
                 GetCursorPos(&cur);
+                Pt rawCp = {
+                    (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
+                    (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
+                };
+                if (!app->settings.isEditMode && (!app->settings.fullClickThrough || altHeld)
+                    && app->physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y)
+                    && app->physics.hairGrowth.applyCream()) {
+                    app->forceRedraw = true;
+                    return 0;
+                }
                 if (clickOnTimerClock(*app, cur, wr)) {
                     if (app->focusTimer.alarmPending()) {
                         if (app->focusTimer.beginClockAcknowledgement(focusTimerNow(), GetDoubleClickTime() / 1000.0)) {
@@ -6719,10 +6736,6 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 }
                 if (app->settings.isEditMode) {
-                    Pt rawCp = {
-                        (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
-                        (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
-                    };
                     int hit = CatRenderer::hitTestEditOverlay(rawCp);
                     if (hit == 20) {
                         app->isRotating = true;
