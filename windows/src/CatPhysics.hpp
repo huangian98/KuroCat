@@ -403,8 +403,11 @@ struct PurrSparkle {
     bool isSleepZ = false;
 };
 
+#include "../../shared/Feeding.hpp"
+
 class CatPhysics {
 public:
+    feeding::State feeding;
     static constexpr float CanvasWidth  = 360.0f;
     static constexpr float CanvasHeight = 320.0f;
     static constexpr Pt SeatAnchor      = { 184.0f, 226.0f };
@@ -852,6 +855,15 @@ public:
         engine.pollMouse(dt);
 
         double now = nowSeconds();
+        if (feeding.step(dt)) {
+            lastPetTime_ = now;
+            sleepiness = 0.0f;
+            petHeadIntensity = std::max(petHeadIntensity, 0.78f);
+            for (float dx : {-18.0f, 0.0f, 18.0f}) {
+                sparkles.push_back({{feeding.x + dx, feeding.y - 12.0f}, {dx, -24.0f}, 0.0f, 0.9f, false});
+            }
+        }
+
         if (hairGrowth.applyCreamIfDue(now)) {
             lastPetTime_ = now;
             sparkles.push_back({{SeatAnchor.x, 88.0f}, {0.0f, -24.0f}, 0.0f, 0.9f, false});

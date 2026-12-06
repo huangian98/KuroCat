@@ -129,6 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if resolveDuplicateRunningCopies() { return }
 
         overlayWindow = OverlayWindow()
+        // Retire the legacy edge-position migration marker after the overlay has used it.
+        if CatSettings.shared.lastSeenChangelogVersion == "1.7.2" {
+            CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
+        }
         overlayWindow.orderFrontRegardless()
         let outsideClickMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: outsideClickMask, handler: { [weak self] _ in
@@ -227,14 +231,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startRenderLoop()
         startWindowWatchdog()
         startHourlyAnnouncement()
-
-        // Show one-time What's New changelog after an update to a new version
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, !self.isHandingOverToNewerCopy else { return }
-            if CatSettings.shared.lastSeenChangelogVersion != self.currentAppVersion {
-                self.showChangelog()
-            }
-        }
 
         // Auto-check GitHub Releases for updates shortly after launch
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
@@ -784,7 +780,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mouseNearPet = mouseMoving && windowFrame.insetBy(dx: -24, dy: -24).contains(input.lastMouseLocation)
         let isAsleep = physics.sleepiness >= 0.95
         let hasActiveSparkles = physics.sparkles.contains { !$0.isSleepZ }
-        let hasMotion = hasActiveSparkles || !physics.floatingKeycaps.isEmpty
+        let hasMotion = hasActiveSparkles || physics.feeding.moving || !physics.floatingKeycaps.isEmpty
             || physics.isSkinSwapping
             || !physics.keyGlow.isEmpty || !physics.tabletTrail.isEmpty
             || physics.kbSparkTimer > 0.005
@@ -882,6 +878,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(focusTimerMenu.makeItem())
 
+        let foodMenu = NSMenu()
+        for snack in CatSnack.allCases {
+            let item = NSMenuItem(title: snack.name, action: #selector(offerSnack(_:)), keyEquivalent: "")
+            item.tag = snack.rawValue
+            item.target = self
+            foodMenu.addItem(item)
+        }
+        if overlayWindow.catView.physics.feeding.active {
+            foodMenu.addItem(.separator())
+            let cancel = NSMenuItem(title: tr("收起零食", "Put snack away", "Убрать угощение"),
+                                    action: #selector(cancelFeeding), keyEquivalent: "")
+            cancel.target = self
+            foodMenu.addItem(cancel)
+        }
+        let foodItem = NSMenuItem(title: tr("喂食", "Feed", "Покормить"), action: nil, keyEquivalent: "")
+        foodItem.submenu = foodMenu
+        menu.addItem(foodItem)
+
         // Quick Cat Skin switcher submenu
         let coatMenu = NSMenu()
         let library = SkinLibrary.shared
@@ -894,16 +908,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = !customActive && settings.coatTheme == coat ? .on : .off
             coatMenu.addItem(item)
         }
-        if !library.skins.isEmpty {
-            coatMenu.addItem(.separator())
-            for skin in library.skins {
-                let item = NSMenuItem(title: library.displayName(for: skin), action: #selector(selectCustomSkin(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = skin.id
-                item.state = settings.customSkin == skin.id ? .on : .off
-                if !skin.author.isEmpty { item.toolTip = tr("作者：\(skin.author)", "Author: \(skin.author)", "Автор: \(skin.author)") }
-                coatMenu.addItem(item)
-            }
+        for skin in library.selectableSkins {
+            let item = NSMenuItem(title: library.displayName(for: skin), action: #selector(selectCustomSkin(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = skin.id
+            item.state = settings.customSkin == skin.id ? .on : .off
+            if !skin.author.isEmpty { item.toolTip = tr("作者：\(skin.author)", "Author: \(skin.author)", "Автор: \(skin.author)") }
+            coatMenu.addItem(item)
         }
         coatMenu.addItem(.separator())
         let importItem = NSMenuItem(title: tr("导入皮肤…", "Import Skin…", "Импорт скина…"), action: #selector(showDressingRoom), keyEquivalent: "")
@@ -1598,6 +1609,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wakeToActive()
     }
 
+    @objc private func offerSnack(_ sender: NSMenuItem) {
+        guard let snack = CatSnack(rawValue: sender.tag) else { return }
+        if !isPetVisible { toggleVisibility() }
+        CatSettings.shared.isEditMode = false
+        let view = overlayWindow.catView
+        view.physics.edgePeek = nil
+        view.physics.feeding.offer(snack)
+        wakeToActive(immediateRedraw: true)
+    }
+
+    @objc private func cancelFeeding() {
+        overlayWindow.catView.physics.feeding = CatFeeding()
+        wakeToActive(immediateRedraw: true)
+    }
+
     @objc private func selectCoatTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let coat = CatCoatTheme(rawValue: raw) else { return }
@@ -1719,7 +1745,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func performRenameSkin(id: String) {
-        guard let skin = SkinLibrary.shared.skin(id: id) else { return }
+        guard let skin = SkinLibrary.shared.importedSkin(id: id) else { return }
         let alert = NSAlert()
         alert.messageText = L("重命名皮肤", "Rename Skin", "Переименовать скин")
         alert.informativeText = L("为「\(skin.name)」输入新的名称（最多 40 字）：", "Enter a new name for “\(skin.name)” (up to 40 characters):", "Новое название для «\(skin.name)» (не больше 40 символов):")
@@ -1757,7 +1783,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func performDeleteSkin(id: String) {
-        guard let skin = SkinLibrary.shared.skin(id: id) else { return }
+        guard let skin = SkinLibrary.shared.importedSkin(id: id) else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = L("删除皮肤「\(skin.name)」？", "Delete skin “\(skin.name)”?", "Удалить скин «\(skin.name)»?")
@@ -1774,7 +1800,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             runModalAlert(failed)
             return
         }
-        if CatSettings.shared.customSkin == id { CatSettings.shared.customSkin = "" }
+        if CatSettings.shared.customSkin == id && SkinLibrary.shared.skin(id: id) == nil {
+            CatSettings.shared.customSkin = ""
+        }
         wakeToActive(immediateRedraw: true)
         dressingRoom?.refresh()
         settingsWindow?.refresh()
@@ -1795,7 +1823,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @discardableResult
     private func performBatchDeleteSkins(ids: [String]) -> Bool {
-        let targets = ids.compactMap { SkinLibrary.shared.skin(id: $0) }
+        let targets = ids.compactMap { SkinLibrary.shared.importedSkin(id: $0) }
         guard !targets.isEmpty else { return false }
         let previewNames = targets.prefix(6).map { "• " + SkinLibrary.shared.displayName(for: $0) }.joined(separator: "\n")
         let extra = targets.count > 6
@@ -1816,7 +1844,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let targetIDs = targets.map { $0.id }
         let result = SkinLibrary.shared.removeMany(ids: targetIDs)
-        if result.removed.contains(CatSettings.shared.customSkin) {
+        if result.removed.contains(CatSettings.shared.customSkin),
+           SkinLibrary.shared.skin(id: CatSettings.shared.customSkin) == nil {
             CatSettings.shared.customSkin = ""
         }
         if !result.failed.isEmpty {
@@ -1995,19 +2024,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showChangelog() {
-        CatSettings.shared.lastSeenChangelogVersion = currentAppVersion
-        let title = L("KuroCat v\(currentAppVersion) 更新日志", "What's New in KuroCat v\(currentAppVersion)", "Что нового в KuroCat v\(currentAppVersion)")
-        let message = L(
-            "• 紧急热修与致歉：为避免部分用户拖拽至屏幕边缘时出现卡在边缘无法拉出或闪退的情况，本次紧急移除 v1.7.2 实验性「屏幕贴边扒边只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n• 稳定性与渲染修复：修复系统媒体状态监听管道读取与 EOF 处理异常，以及比格犬皮肤在翻转/旋转下的图形状态泄漏与密码框统计时序。\n\n• 保留 v1.7.2 核心改进：密码框自动闭眼隐私保护、系统 Now Playing 耳机识别（支持浏览器与汽水音乐，排除 DAW 空闲误触发）及音效/呼噜声可靠性修复。",
-            "• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked at an edge in v1.7.2 is automatically brought back inside the screen on launch.\n\n• Stability & Rendering Fixes: Hardened Now Playing pipe reading/EOF cleanup, fixed a Beagle skin graphics state leak under flip/rotation, and closed a password-field stats timing gap.\n\n• Kept from v1.7.2: Password-field eye closure, macOS Now Playing headphone detection (browsers & Soda Music without idle DAW false positives), and key-sound/purr reliability fixes.",
-            "• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция у края экрана автоматически возвращается внутрь экрана.\n\n• Стабильность и рендеринг: усилена работа канала Now Playing и завершение потока (EOF), исправлена утечка графического состояния для скина бигля при отражении/повороте и синхронизация подсчёта нажатий в полях пароля.\n\n• Сохранено из v1.7.2: закрытие глаз в полях пароля, наушники по Now Playing (браузеры и Soda Music без ложных срабатываний DAW) и исправления звука."
-        )
+        let title = L("KuroCat 更新日志", "What's New in KuroCat", "Что нового в KuroCat")
+        let releasesURL = URL(string: Self.updatePageURLString)!
+        let notes = Bundle.main.url(forResource: "ReleaseNotes", withExtension: "md")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let message = notes.map { source in
+            source.components(separatedBy: .newlines).map { line in
+                let text = line.replacingOccurrences(of: "`", with: "")
+                if text.hasPrefix("## ") { return String(text.dropFirst(3)) }
+                if text.hasPrefix("- ") { return "• " + String(text.dropFirst(2)) }
+                return text
+            }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? L("可在 GitHub 查看发布说明。", "Release notes are available on GitHub.", "Описание выпуска доступно на GitHub.")
         presentNonModalUpdatePrompt(
             title: title,
             message: message,
-            primaryTitle: L("打开设置", "Open Settings", "Открыть настройки"),
-            cancelTitle: L("知道了", "Got It", "Понятно"),
-            onPrimary: { [weak self] in self?.openSettingsWindow() },
+            primaryTitle: L("打开 GitHub 发布页", "Open GitHub Releases", "Открыть выпуски GitHub"),
+            cancelTitle: L("关闭", "Close", "Закрыть"),
+            onPrimary: { NSWorkspace.shared.open(releasesURL) },
             onCancel: {}
         )
     }

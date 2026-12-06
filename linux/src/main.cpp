@@ -28,6 +28,9 @@
 #include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
+#include "../../shared/ReleaseNotes.hpp"
+
+extern "C" const char kurocat_release_notes[];
 #include "KeySoundPlayer.hpp"
 #include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
@@ -498,6 +501,17 @@ static void updateInputShape(LinuxApp& app) {
             (int)std::ceil((kurorig::CreamY + kurorig::CreamHeight) * s) - top
         };
         cairo_region_union_rectangle(reg, &cream);
+    }
+    if (app.physics.feeding.active() && app.physics.feeding.phase != feeding::Phase::Eating) {
+        using namespace kurorig;
+        const float sx = app.winW > 0 ? app.winW / static_cast<float>(CanvasWidth) : s;
+        const float sy = app.winH > 0 ? app.winH / static_cast<float>(CanvasHeight) : s;
+        const int left = (int)std::floor((SnackTrayX - SnackHitRadius) * sx);
+        const int top = (int)std::floor((SnackTrayY - SnackHitRadius) * sy);
+        cairo_rectangle_int_t tray{left, top,
+            (int)std::ceil((SnackTrayX + SnackHitRadius) * sx) - left,
+            (int)std::ceil((SnackTrayY + SnackHitRadius + SnackLabelHeight) * sy) - top};
+        cairo_region_union_rectangle(reg, &tray);
     }
     gtk_widget_input_shape_combine_region(app.window, reg);
     cairo_region_destroy(reg);
@@ -1471,7 +1485,7 @@ static void showDressingRoom() {
 }
 
 static void confirmDeleteSkin(const std::string& id) {
-    const SkinSpec* s = g_app->skins.find(id);
+    const SkinSpec* s = g_app->skins.findImported(id);
     if (!s) return;
     GtkWidget* dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
         T("删除皮肤「%s」？", "Delete skin \"%s\"?", "Удалить скин «%s»?"), s->name.c_str());
@@ -1488,7 +1502,7 @@ static void confirmDeleteSkin(const std::string& id) {
         showMessage(GTK_MESSAGE_ERROR, T("删除失败", "Delete failed", "Не удалось удалить"), TS("无法删除 " + path, "Couldn't delete " + path, "Не удалось удалить " + path));
         return;
     }
-    if (g_app->settings.customSkin == id) selectCustomSkin(*g_app, "");
+    if (g_app->settings.customSkin == id && !g_app->skins.find(id)) selectCustomSkin(*g_app, "");
     refreshDressingRoom(*g_app);
     refreshSettingsWindow(*g_app);
 }
@@ -1620,7 +1634,8 @@ static void confirmBatchDeleteSkins() {
 
     std::vector<std::string> failed;
     std::vector<std::string> removed = app.skins.removeMany(selectedIds, &failed);
-    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end()) {
+    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end() &&
+        !app.skins.find(app.settings.customSkin)) {
         selectCustomSkin(app, "");
     }
     if (!failed.empty()) {
@@ -1672,9 +1687,10 @@ static void refreshSettingsWindow(LinuxApp& app) {
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"));
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"));
         int sel = (int)app.settings.coatTheme;
-        for (size_t i = 0; i < app.skins.skins.size(); ++i) {
-            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), app.skins.skins[i].name.c_str());
-            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) sel = 4 + (int)i;
+        const auto choices = app.skins.selectableSkins();
+        for (size_t i = 0; i < choices.size(); ++i) {
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.setCoatCombo), choices[i]->name.c_str());
+            if (choices[i]->id == app.settings.customSkin) sel = 4 + (int)i;
         }
         gtk_combo_box_set_active(GTK_COMBO_BOX(app.setCoatCombo), sel);
     }
@@ -1759,7 +1775,7 @@ static void refreshSettingsWindow(LinuxApp& app) {
         gtk_widget_set_tooltip_text(app.setSkinsDirLabel, SkinLibrary::dir().c_str());
     }
     if (app.setDeleteSkinBtn) {
-        bool hasCustom = !app.settings.customSkin.empty() && app.skins.find(app.settings.customSkin) != nullptr;
+        bool hasCustom = !app.settings.customSkin.empty() && app.skins.findImported(app.settings.customSkin) != nullptr;
         gtk_widget_set_sensitive(app.setDeleteSkinBtn, hasCustom ? TRUE : FALSE);
     }
     if (app.setBatchDeleteSkinBtn) {
@@ -1932,9 +1948,11 @@ static void showSettingsWindow() {
                 g_app->settings.eyeTheme = coat == CatCoatTheme::Siamese ? EyeColorTheme::SiameseBlue :
                     (coat == CatCoatTheme::ClassicBlack ? EyeColorTheme::NeonChartreuse :
                     (coat == CatCoatTheme::Shorthair ? EyeColorTheme::ReferenceHazel : EyeColorTheme::WarmAmber));
-            } else if ((size_t)(idx - 4) < g_app->skins.skins.size()) {
+            } else {
+                const auto choices = g_app->skins.selectableSkins();
+                if ((size_t)(idx - 4) >= choices.size()) return;
                 g_app->settings.overrideSkinIris = false;
-                g_app->settings.customSkin = g_app->skins.skins[idx - 4].id;
+                g_app->settings.customSkin = choices[idx - 4]->id;
             }
             g_app->settings.save();
             updateInputShape(*g_app);
@@ -2481,33 +2499,28 @@ static void showSettingsWindow() {
 
 static void showChangelogDialog() {
     if (!g_app) return;
-    g_app->settings.lastSeenChangelogVersion = APP_VERSION;
-    g_app->settings.save();
-    const int lang = kuro_i18n::clampLanguage(g_app->settings.language);
-    auto tr = [&](const char* zh, const char* eng, const char* ru) -> const char* { return kuro_i18n::pick(lang, zh, eng, ru); };
-    std::string heading = std::string(tr("✨ KuroCat v", "✨ What's New in KuroCat v", "✨ Что нового в KuroCat v")) + APP_VERSION + (lang == kuro_i18n::LANG_ZH ? " 更新日志" : "");
-    std::string body = tr(
-        "• 紧急修复与致歉：已移除 v1.7.2 中导致贴边卡死和闪退的「拖到屏幕边缘只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n"
-        "• 稳定性与防护修复：加固 AT-SPI 密码框焦点事件的 GVariant 类型校验，避免畸形 D-Bus 参数引发崩溃。\n\n"
-        "• 保留 v1.7.2 核心改进：AT-SPI 密码框自动闭眼隐私保护、MPRIS 播放器（含浏览器）耳机识别、PangoCairo 字形回退以及 XWayland/OBS/呼噜声与缓存优化。",
-        "• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked past a screen edge in v1.7.2 is automatically returned inside the screen on launch.\n\n"
-        "• Stability Hardening: Added strict GVariant type validation for AT-SPI password focus events to guard against malformed D-Bus arguments.\n\n"
-        "• Kept from v1.7.2: AT-SPI password-field eye closure, MPRIS headphone detection (including browsers), PangoCairo glyph fallback, and XWayland/OBS/purr & cache fixes.",
-        "• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция за краем экрана автоматически возвращается внутрь экрана.\n\n"
-        "• Повышение стабильности: усилена проверка типов GVariant в событиях фокуса AT-SPI для защиты от некорректных сообщений D-Bus.\n\n"
-        "• Сохранено из v1.7.2: закрытие глаз на паролях через AT-SPI, наушники по MPRIS (включая браузеры), подбор шрифтов PangoCairo и исправления XWayland/OBS/звука."
-    );
-    GtkWidget* dlg = gtk_message_dialog_new(
-        nullptr, GTK_DIALOG_DESTROY_WITH_PARENT, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE,
-        "%s", heading.c_str());
-    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", body.c_str());
-    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("打开设置", "Open Settings", "Открыть настройки"), GTK_RESPONSE_ACCEPT);
-    gtk_dialog_add_button(GTK_DIALOG(dlg), tr("知道了", "Got It", "Понятно"), GTK_RESPONSE_CLOSE);
-    g_signal_connect(dlg, "response", G_CALLBACK(+[](GtkDialog* d, gint resp, gpointer) {
-        if (resp == GTK_RESPONSE_ACCEPT) showSettingsWindow();
-        gtk_widget_destroy(GTK_WIDGET(d));
+    const auto body = release_notes::plainText(kurocat_release_notes);
+    GtkWidget* dialog = gtk_dialog_new_with_buttons(
+        T("KuroCat 更新日志", "What's New in KuroCat", "Что нового в KuroCat"), nullptr,
+        GTK_DIALOG_DESTROY_WITH_PARENT, T("打开 GitHub 发布页", "Open GitHub Releases", "Открыть выпуски GitHub"),
+        GTK_RESPONSE_ACCEPT, T("关闭", "Close", "Закрыть"), GTK_RESPONSE_CLOSE, nullptr);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 480, 380);
+    GtkWidget* scroll = gtk_scrolled_window_new(nullptr, nullptr);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    GtkWidget* text = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(text), FALSE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(text), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(text), 14);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(text), 14);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), body.c_str(), -1);
+    gtk_container_add(GTK_CONTAINER(scroll), text);
+    gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dialog))), scroll, TRUE, TRUE, 8);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](GtkDialog* dlg, gint response, gpointer) {
+        if (response == GTK_RESPONSE_ACCEPT) openUrlInBrowser(UPDATE_PAGE_URL);
+        gtk_widget_destroy(GTK_WIDGET(dlg));
     }), nullptr);
-    gtk_widget_show_all(dlg);
+    gtk_widget_show_all(dialog);
 }
 
 static double focusTimerNow() {
@@ -2799,6 +2812,39 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), parent);
     }
 
+    {
+        GtkWidget* sub = gtk_menu_new();
+        for (const auto snack : {feeding::Snack::Tilapia, feeding::Snack::Pork, feeding::Snack::Clam}) {
+            GtkWidget* item = gtk_menu_item_new_with_label(feeding::name(snack, lang));
+            g_signal_connect(item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer data) {
+                auto& app = *g_app;
+                app.settings.isEditMode = false;
+                app.physics.setEdgePeek(kurorig::EdgePeek::Off);
+                app.physics.feeding.offer(static_cast<feeding::Snack>(GPOINTER_TO_INT(data)));
+                if (!app.isVisible) {
+                    app.isVisible = true;
+                    if (!app.hiddenByFullscreen) gtk_widget_show(app.window);
+                }
+                updateInputShape(app);
+                gtk_widget_queue_draw(app.drawArea);
+            }), GINT_TO_POINTER(static_cast<int>(snack)));
+            gtk_menu_shell_append(GTK_MENU_SHELL(sub), item);
+        }
+        if (app.physics.feeding.active()) {
+            gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
+            GtkWidget* cancel = gtk_menu_item_new_with_label(tr("收起零食", "Put snack away", "Убрать угощение"));
+            g_signal_connect(cancel, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) {
+                g_app->physics.feeding = {};
+                updateInputShape(*g_app);
+                gtk_widget_queue_draw(g_app->drawArea);
+            }), nullptr);
+            gtk_menu_shell_append(GTK_MENU_SHELL(sub), cancel);
+        }
+        GtkWidget* parent = gtk_menu_item_new_with_label(tr("喂食", "Feed", "Покормить"));
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(parent), sub);
+        gtk_menu_shell_append(GTK_MENU_SHELL(menu), parent);
+    }
+
     // Quick Cat Skin switcher submenu
     {
         GtkWidget* sub = gtk_menu_new();
@@ -2824,11 +2870,10 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
         addCoat(tr("挖煤暹罗猫", "Siamese Cat", "Сиамский кот"), CatCoatTheme::Siamese);
         addCoat(tr("美短（银虎斑加白）", "Silver Tabby Shorthair", "Серебристый табби с белым"), CatCoatTheme::Shorthair);
         addCoat(tr("橘白猫", "Orange & White Cat", "Рыже-белый кот"), CatCoatTheme::OrangeWhite);
-        if (!app.skins.skins.empty()) gtk_menu_shell_append(GTK_MENU_SHELL(sub), gtk_separator_menu_item_new());
-        for (const SkinSpec& s : app.skins.skins) {
-            GtkWidget* it = gtk_check_menu_item_new_with_label(s.name.c_str());
-            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), app.settings.customSkin == s.id);
-            g_object_set_data_full(G_OBJECT(it), "skin-id", g_strdup(s.id.c_str()), g_free);
+        for (const auto* skin : app.skins.selectableSkins()) {
+            GtkWidget* it = gtk_check_menu_item_new_with_label(skin->name.c_str());
+            gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), app.settings.customSkin == skin->id);
+            g_object_set_data_full(G_OBJECT(it), "skin-id", g_strdup(skin->id.c_str()), g_free);
             g_signal_connect(it, "activate", G_CALLBACK(+[](GtkMenuItem* item, gpointer) {
                 selectCustomSkin(*g_app, (const char*)g_object_get_data(G_OBJECT(item), "skin-id"));
             }), nullptr);
@@ -2974,6 +3019,7 @@ static gboolean onDraw(GtkWidget* widget, cairo_t* cr, gpointer) {
     }
     CatRenderer::drawHairCream(cr, app.physics, app.settings);
     CatRenderer::drawRevivePrompt(cr, app.physics, app.settings);
+    CatRenderer::drawFeeding(cr, app.physics.feeding, app.settings);
     cairo_restore(cr);
     return FALSE;
 }
@@ -3002,6 +3048,24 @@ static void dismissEditBoxOnOutsideClick(LinuxApp& app) {
     app.physics.setEdgePeek(kurorig::EdgePeek::Off);
     updateInputShape(app);
     gtk_widget_queue_draw(app.drawArea);
+}
+
+static bool interactWithSnack(LinuxApp& app, const GdkEventButton& evt, bool drop) {
+    if (evt.button != 1 || !app.physics.feeding.active() || app.settings.isEditMode ||
+        app.winW <= 0 || app.winH <= 0 ||
+        (app.settings.fullClickThrough && !app.clickThroughTemporarilyUnlocked)) return false;
+    const Pt point{static_cast<float>(evt.x * CatPhysics::CanvasWidth / app.winW),
+                   static_cast<float>(evt.y * CatPhysics::CanvasHeight / app.winH)};
+    if (app.timerClockBounds && app.timerClockBounds->contains(point.x, point.y)) return false;
+    const Pt local = CatRenderer::canvasPointToCatSpace(point, app.settings.flipHorizontal, app.settings.rotationDeg);
+    const bool onHead = CatRenderer::hitTest(local, app.physics, activeSkin(app)) == CatHitZone::Head;
+    const bool handled = drop ? app.physics.feeding.deliver(point.x, point.y, onHead)
+                              : app.physics.feeding.click(point.x, point.y, onHead);
+    if (handled) {
+        updateInputShape(app);
+        gtk_widget_queue_draw(app.drawArea);
+    }
+    return handled;
 }
 
 static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
@@ -3036,6 +3100,7 @@ static gboolean onButtonPress(GtkWidget*, GdkEventButton* evt, gpointer) {
             return TRUE;
         }
     }
+    if (evt->type == GDK_BUTTON_PRESS && interactWithSnack(app, *evt, false)) return TRUE;
     if (evt->button == 3) {
         showPopupMenu(*g_app, evt);
         return TRUE;
@@ -3195,7 +3260,7 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
         int nx = g_app->dragStartWinX + (int)std::round(evt->x_root - g_app->dragStartRootX);
         int ny = g_app->dragStartWinY + (int)std::round(evt->y_root - g_app->dragStartRootY);
         const auto previousEdge = g_app->physics.edgePeek;
-        g_app->physics.setEdgePeek((g_app->physics.isDizzy || g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+        g_app->physics.setEdgePeek((g_app->physics.isDizzy || g_app->physics.feeding.active() || g_app->settings.isEditMode || g_app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
             : dockDragAtDisplayEdge(*g_app, (int)evt->x_root, (int)evt->y_root, nx, ny));
         if (g_app->physics.edgePeek != previousEdge) {
             updateInputShape(*g_app);
@@ -3218,6 +3283,8 @@ static gboolean onMotionNotify(GtkWidget*, GdkEventMotion* evt, gpointer) {
 }
 
 static gboolean onButtonRelease(GtkWidget*, GdkEventButton* evt, gpointer) {
+    if (!g_app->isDragging && !g_app->isRotating && g_app->activeResizeCorner < 0 &&
+        interactWithSnack(*g_app, *evt, true)) return TRUE;
     if (evt->button == 1 && g_app->isRotating) {
         g_app->isRotating = false;
         if (!g_app->rotateMoved) {
@@ -3296,6 +3363,7 @@ static guint desiredFrameIntervalMs(const LinuxApp& app, bool clockShaking = fal
         || std::fabs(app.physics.douniLeftRaise.velocity) > 0.05f
         || std::fabs(app.physics.douniRightRaise.velocity) > 0.05f
         || app.physics.huntIntensity.value > 0.02f
+        || app.physics.feeding.moving()
         || app.physics.dizzyIntensity.value > 0.02f
         || app.physics.angerIntensity.value > 0.02f
         || app.physics.petHeadIntensity > 0.02f || app.physics.petBodyIntensity > 0.02f
@@ -3668,7 +3736,8 @@ static gboolean onFrameTick(gpointer) {
             CatHitZone zone = peeking ? CatHitZone::None : CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
             g_app->physics.updateTailHover(peeking ? nullptr : &cp);
             const bool overCream = g_app->physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
-            if (zone == CatHitZone::Head && !g_app->settings.isEditMode && !overCream) {
+            if (zone == CatHitZone::Head && !g_app->settings.isEditMode && !overCream &&
+                g_app->physics.feeding.phase != feeding::Phase::Holding) {
                 bool skipPetForHunt = ((activeSkin(*g_app).renderStyle == SkinRenderStyle::Douni || activeSkin(*g_app).renderStyle == SkinRenderStyle::Beagle)
                     && g_app->physics.huntIntensity.value > 0.20f);
                 if (!skipPetForHunt && g_app->hasLastHover) {
@@ -3694,6 +3763,12 @@ static gboolean onFrameTick(gpointer) {
     } else if (obsHidden || !g_app->input.hasExactCursorPosition()) {
         g_app->physics.updateTailHover(nullptr);
         g_app->hasLastHover = false;
+    }
+
+    if (winW > 0 && winH > 0 && g_app->input.hasExactCursorPosition()) {
+        const auto cursor = g_app->input.lastCursorPos;
+        g_app->physics.feeding.follow((cursor.x - winX) * CatPhysics::CanvasWidth / winW,
+                                     (cursor.y - winY) * CatPhysics::CanvasHeight / winH);
     }
 
     // Physics clamps dt to 1/25s; sub-step slower idle frames so animations keep real-time speed.
@@ -3739,6 +3814,7 @@ static gboolean onFrameTick(gpointer) {
         bool skinSwapping = false;
         bool clockShaking = false;
         bool isBald = false;
+        feeding::Phase feedingPhase = feeding::Phase::Idle;
     };
     static RenderedPoseSnapshot s_lastDrawn;
 
@@ -3758,6 +3834,7 @@ static gboolean onFrameTick(gpointer) {
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
         || s_lastDrawn.isBald != ph.hairGrowth.isBald()
+        || s_lastDrawn.feedingPhase != ph.feeding.phase
         || want < 50 || s_lastDrawn.clockShaking
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
         || s_lastDrawn.winW != winW || s_lastDrawn.winH != winH
@@ -3797,6 +3874,7 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.skinId = curSkin.id; s_lastDrawn.kbSkinId = kbId;
         s_lastDrawn.skinSwapping = ph.isSkinSwapping();
         s_lastDrawn.isBald = ph.hairGrowth.isBald();
+        s_lastDrawn.feedingPhase = ph.feeding.phase;
         s_lastDrawn.scale = st.scale; s_lastDrawn.rotationDeg = st.rotationDeg;
         s_lastDrawn.flipHorizontal = st.flipHorizontal;
         s_lastDrawn.isEditMode = st.isEditMode;
@@ -4037,11 +4115,9 @@ int main(int argc, char** argv) {
     app.lastTickTime = nowSeconds();
     startMusicPoller();
     scheduleFrames(desiredFrameIntervalMs(app));
-    if (app.settings.lastSeenChangelogVersion != APP_VERSION) {
-        g_timeout_add(1200, +[](gpointer) -> gboolean {
-            if (g_app) showChangelogDialog();
-            return G_SOURCE_REMOVE;
-        }, nullptr);
+    if (app.settings.lastSeenChangelogVersion == "1.7.2") {
+        app.settings.lastSeenChangelogVersion = APP_VERSION;
+        app.settings.save();
     }
     startAsyncUpdateCheck(false, 2500);
 

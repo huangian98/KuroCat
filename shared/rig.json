@@ -22,6 +22,13 @@
     "squashWiden": 0.55,
     "lieWiden": 0.03
   },
+  "feeding": {
+    "snackTrayX": 49,
+    "snackTrayY": 150,
+    "snackSize": 78,
+    "snackHitRadius": 38,
+    "snackLabelHeight": 18
+  },
   "revivePrompt": {
     "revivePromptY": 52,
     "revivePromptHeight": 22

@@ -20,7 +20,7 @@ if %ERRORLEVEL%==0 (
 
 where g++ >nul 2>nul
 if %ERRORLEVEL%==0 (
-    windres resource.rc -O coff -o resource.o
+    windres --codepage=65001 resource.rc -O coff -o resource.o
     if errorlevel 1 exit /b 1
     g++ -std=c++17 -O2 -mwindows -municode -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 -DWINVER=0x0601 -static ^
         src\main.cpp src\Smtc.cpp resource.o -o KuroCat.exe ^

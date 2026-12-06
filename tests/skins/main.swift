@@ -366,6 +366,23 @@ for (file, coat, eye) in templates {
   precondition(far < 200, "Template \(file) drifts from the built-in coat in state \(state): \(far) px")
  }
 }
+let bundledLibrary = SkinLibrary(bundledDirectory: repoRoot.appendingPathComponent("skins"))
+let bundledNames = ["鼠鼠", "星际大使"]
+precondition(bundledLibrary.selectableSkins.prefix(2).map(\.name) == bundledNames)
+for name in bundledNames {
+    let available = bundledLibrary.selectableSkins.first(where: { $0.name == name })!
+    let original = try! SkinSpec.load(contentsOf: repoRoot.appendingPathComponent("skins/\(name).kurocat"))
+    precondition(available.id == original.id && bundledLibrary.skin(id: original.id)?.id == original.id,
+                 "Bundled skin lookup must preserve the original skin ID")
+    precondition(bundledLibrary.selectableSkins.filter { $0.id == original.id }.count == 1,
+                 "Importing the same skin must never add a duplicate choice")
+    RenderSettings.shared.overrideSkin = available
+    let image = frame(.classicBlack, .softAmber, 0)
+    precondition(pixels(image).contains(where: { $0 != 0 }), "Bundled skin must render")
+}
+RenderSettings.shared.overrideSkin = nil
+print("PASS: both bundled skins are selectable and render with their original IDs")
+
 let demo = try! SkinSpec.load(contentsOf: repoRoot.appendingPathComponent("skins/samples/curve-regions-demo.kurocat"))
 precondition(demo.regions.count >= 3 && demo.shape.bodyWidth > 1.2, "Sample skin lost its curve regions / chubby shape")
 RenderSettings.shared.overrideSkin = demo
@@ -407,6 +424,31 @@ precondition(sittingUp.isChangingLie,"Sitting up does not count as changing the 
 let settling=CatPhysics();settling.lieIntensity.value=1;settling.lieIntensity.target=1;settling.lieIntensity.velocity=0.3
 precondition(settling.isChangingLie,"A lying cat still in motion does not count as changing the lie")
 print("PASS: lying down, sitting up and settling count as lie changes; sitting or lying still does not")
+
+// MARK: - Interactive feeding
+let treatCat = CatPhysics()
+let offerPoint = CatFeeding.tray
+let bitePoint = CGPoint(x: 190, y: 135)
+for snack in CatSnack.allCases {
+    treatCat.feeding.offer(snack)
+    precondition(treatCat.feeding.phase == .ready && treatCat.feeding.snack == snack)
+    precondition(!treatCat.feeding.click(bitePoint, onHead: true), "The snack needs to be picked up first")
+    precondition(treatCat.feeding.click(offerPoint, onHead: false))
+    treatCat.feeding.follow(bitePoint)
+    precondition(treatCat.feeding.position == bitePoint)
+    precondition(!treatCat.feeding.deliver(bitePoint, onHead: false), "Dropping away from the head should keep the snack")
+    precondition(treatCat.feeding.deliver(bitePoint, onHead: true))
+    precondition(!treatCat.feeding.step(0.25) && treatCat.feeding.spriteScale < 1)
+    let sample = ScriptedFrameInput(now: 250, activeKeys: [], orderedKeys: [],
+                                    mouseScreenPos: bitePoint, mouseVelocity: .zero,
+                                    leftMouseDown: false, rightMouseDown: false,
+                                    lastMouseMoveTime: 250, lastMouseClickTime: 0, lastKeyActivityTime: 0)
+    for _ in 0..<18 { treatCat.step(dt: 1.0 / 30, windowFrameInScreen: testFrame, scripted: sample) }
+    precondition(!treatCat.feeding.active && treatCat.petHeadIntensity > 0.5,
+                 "Finishing the snack should clear it and trigger a happy reaction")
+}
+precondition(treatCat.sparkles.count >= 3)
+print("PASS: all three snacks can be picked up, offered and eaten")
 
 // MARK: - Dizzy recovery
 let dizzyCat = CatPhysics()

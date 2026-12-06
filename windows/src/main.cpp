@@ -59,6 +59,7 @@ __CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
 #include "GamepadInput.hpp"
 #include "CatRenderer.hpp"
 #include "SkinLibrary.hpp"
+#include "../../shared/ReleaseNotes.hpp"
 #include "KeySoundPlayer.hpp"
 #include "PasswordFocus.hpp"
 #include "../../shared/MusicPlayers.hpp"
@@ -109,7 +110,6 @@ constexpr UINT WM_UPDATE_CHECK_DONE = WM_APP + 3;
 constexpr UINT WM_UPDATE_DOWNLOAD_DONE = WM_APP + 4;
 constexpr UINT WM_REQUEST_QUIT = WM_APP + 5; // posted by a newer / elevated instance that is taking over
 constexpr UINT_PTR TIMER_RENDER = 1;
-constexpr UINT_PTR TIMER_CHANGELOG = 2;
 constexpr int HOTKEY_CLICKTHROUGH_ID = 101;
 UINT g_msgTaskbarCreated = 0;
 
@@ -176,8 +176,12 @@ enum MenuCmd : UINT {
     CMD_OPEN_SETTINGS,
     CMD_BATCH_DELETE_SKINS,
     CMD_LANG_RU,
+    CMD_FEED_TILAPIA,
+    CMD_FEED_PORK,
+    CMD_FEED_CLAM,
+    CMD_FEED_CANCEL,
     CMD_TIMER_BASE,
-    CMD_SKIN_SELECT_BASE = 4000,  // + index into AppState::skins.skins
+    CMD_SKIN_SELECT_BASE = 4000,  // + index into selectable skins
     CMD_SKIN_DELETE_BASE = 5000,
     CMD_KB_SELECT_BASE = 6000,    // + index into AppState::kbLibrary.skins
     CMD_KB_DELETE_BASE = 7000,
@@ -207,6 +211,7 @@ struct UpdateDownloadResult {
 };
 
 enum class UpdateDialogKind {
+    ReleaseNotes,
     None,
     UpdateAvailable,
     UpToDate,
@@ -230,6 +235,7 @@ struct RenderedPoseSnapshot {
     int language = 0;
     bool isMusicPlaying = false;
     bool isBald = false;
+    feeding::Phase feedingPhase = feeding::Phase::Idle;
     int gamepadFrame = -1;
     bool passwordFieldFocused = false;
     size_t floatingKeycapCount = 0;
@@ -260,7 +266,7 @@ struct RenderedPoseSnapshot {
                isEditMode == o.isEditMode && showKeyOverlay == o.showKeyOverlay &&
                showStats == o.showStats && language == o.language &&
                passwordFieldFocused == o.passwordFieldFocused &&
-               floatingKeycapCount == o.floatingKeycapCount &&
+               floatingKeycapCount == o.floatingKeycapCount && feedingPhase == o.feedingPhase &&
                edgePeek == o.edgePeek &&
                isMusicPlaying == o.isMusicPlaying && isBald == o.isBald && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
@@ -280,7 +286,6 @@ struct RenderedPoseSnapshot {
 struct AppState {
     HWND hwnd = nullptr;
     bool isRecreatingHwnd = false;
-    bool changelogPending = false;
     HWND menuOwnerHwnd = nullptr; // Non-NOACTIVATE helper window so TrackPopupMenu from tray NEVER fails!
     HICON trayIcon = nullptr;
     NOTIFYICONDATAW nid = {};
@@ -1552,7 +1557,6 @@ bool recreateCatWindow(AppState& app) {
         return false; // Keep the old, still live HWND if allocation fails.
     }
     KillTimer(old, TIMER_RENDER);
-    KillTimer(old, TIMER_CHANGELOG);
     if (app.sessionNotifyRegistered) WTSUnRegisterSessionNotification(old);
     app.sessionNotifyRegistered = false;
     if (GetCapture() == old) ReleaseCapture();
@@ -1595,7 +1599,6 @@ bool recreateCatWindow(AppState& app) {
     if (app.isVisible)
         ShowWindow(replacement, app.settings.obsCaptureMode == 2 ? SW_SHOW : SW_SHOWNOACTIVATE);
     SetTimer(replacement, TIMER_RENDER, 16, nullptr);
-    if (app.changelogPending) SetTimer(replacement, TIMER_CHANGELOG, 1200, nullptr);
     return true;
 }
 
@@ -2244,7 +2247,7 @@ static std::optional<std::wstring> promptText(HWND owner, const wchar_t* title, 
 }
 
 bool promptRenameSkin(AppState& app, const std::string& id) {
-    const SkinSpec* s = app.skins.find(id);
+    const SkinSpec* s = app.skins.findImported(id);
     if (!s) return false;
     const int lang = app.settings.language;
     const auto name = promptText(app.settingsWnd ? app.settingsWnd : app.menuOwnerHwnd,
@@ -2270,7 +2273,7 @@ bool promptRenameSkin(AppState& app, const std::string& id) {
 }
 
 void confirmDeleteSkin(AppState& app, const std::string& id) {
-    const SkinSpec* s = app.skins.find(id);
+    const SkinSpec* s = app.skins.findImported(id);
     if (!s) return;
     const int lang = app.settings.language;
     const std::wstring name = utf8ToWide(s->name);
@@ -2286,7 +2289,7 @@ void confirmDeleteSkin(AppState& app, const std::string& id) {
                     pickLang(lang, L"删除失败", L"Delete Failed", L"Не удалось удалить"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
         return;
     }
-    if (app.settings.customSkin == removing) { app.settings.customSkin.clear(); app.settings.saveToRegistry(); }
+    if (app.settings.customSkin == removing && !app.skins.find(removing)) { app.settings.customSkin.clear(); app.settings.saveToRegistry(); }
     refreshDressingRoom(app);
     refreshSettingsWindow(app);
 }
@@ -2479,7 +2482,8 @@ void confirmBatchDeleteSkins(AppState& app) {
 
     std::vector<std::string> failed;
     std::vector<std::string> removed = app.skins.removeMany(st.selectedIds, &failed);
-    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end()) {
+    if (std::find(removed.begin(), removed.end(), app.settings.customSkin) != removed.end() &&
+        !app.skins.find(app.settings.customSkin)) {
         app.settings.customSkin.clear();
         app.settings.saveToRegistry();
     }
@@ -3689,7 +3693,7 @@ void rebuildCombosAndSync(AppState& app) {
     const int lang = app.settings.language;
     auto tr = [&](const wchar_t* zh, const wchar_t* eng, const wchar_t* ru) -> const wchar_t* { return pickLang(lang, zh, eng, ru); };
 
-    // Coat / Skin combo (6 built-in + imported)
+    // Coat / Skin combo
     HWND coatCb = GetDlgItem(hwnd, ID_COAT_COMBO);
     if (coatCb) {
         SendMessageW(coatCb, CB_RESETCONTENT, 0, 0);
@@ -3703,14 +3707,15 @@ void rebuildCombosAndSync(AppState& app) {
         };
         for (int i = 0; i < 6; ++i) SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)builtins[i]);
         int sel = (int)app.settings.coatTheme;
-        for (size_t i = 0; i < app.skins.skins.size(); ++i) {
-            SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)utf8ToWide(app.skins.displayName(app.skins.skins[i])).c_str());
-            if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) {
+        const auto choices = app.skins.selectableSkins();
+        for (size_t i = 0; i < choices.size(); ++i) {
+            SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)utf8ToWide(app.skins.displayName(*choices[i])).c_str());
+            if (choices[i]->id == app.settings.customSkin) {
                 sel = 6 + (int)i;
             }
         }
         SendMessageW(coatCb, CB_SETCURSEL, (WPARAM)sel, 0);
-        bool hasCustom = !app.settings.customSkin.empty() && app.skins.find(app.settings.customSkin) != nullptr;
+        bool hasCustom = !app.settings.customSkin.empty() && app.skins.findImported(app.settings.customSkin) != nullptr;
         if (HWND hRen = GetDlgItem(hwnd, ID_BTN_RENAME_SKIN)) {
             EnableWindow(hRen, hasCustom ? TRUE : FALSE);
             InvalidateRect(hRen, nullptr, TRUE);
@@ -4334,8 +4339,10 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                             case CatCoatTheme::Dazed:        app->settings.eyeTheme = EyeColorTheme::SoftAmber; break;
                             case CatCoatTheme::Tabby:        app->settings.eyeTheme = EyeColorTheme::OliveGold; break;
                         }
-                    } else if ((size_t)(sel - 6) < app->skins.skins.size()) {
-                        app->settings.customSkin = app->skins.skins[sel - 6].id;
+                    } else {
+                        const auto choices = app->skins.selectableSkins();
+                        if ((size_t)(sel - 6) >= choices.size()) break;
+                        app->settings.customSkin = choices[sel - 6]->id;
                     }
                     app->settings.saveToRegistry();
                     refreshDressingRoom(*app);
@@ -5138,9 +5145,21 @@ void showUpdateResultWindow(AppState& app,
         textX, px(20), textW, headH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_HEADING, inst, nullptr);
     if (hHead) SendMessageW(hHead, WM_SETFONT, (WPARAM)app.updateHeadingFont, TRUE);
 
-    HWND hBody = CreateWindowExW(0, L"STATIC", body.c_str(),
-        WS_CHILD | WS_VISIBLE | SS_LEFT | SS_EDITCONTROL | SS_NOPREFIX,
-        textX, px(20) + headH + px(8), textW, bodyH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_BODY, inst, nullptr);
+    HWND hBody = nullptr;
+    if (kind == UpdateDialogKind::ReleaseNotes) {
+        std::wstring lines;
+        for (wchar_t ch : body) {
+            if (ch == L'\n') lines.push_back(L'\r');
+            lines.push_back(ch);
+        }
+        hBody = CreateWindowExW(0, L"EDIT", lines.c_str(),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY,
+            textX, px(20) + headH + px(8), textW, bodyH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_BODY, inst, nullptr);
+    } else {
+        hBody = CreateWindowExW(0, L"STATIC", body.c_str(),
+            WS_CHILD | WS_VISIBLE | SS_LEFT | SS_EDITCONTROL | SS_NOPREFIX,
+            textX, px(20) + headH + px(8), textW, bodyH, win, (HMENU)(INT_PTR)update_ui::ID_UPD_BODY, inst, nullptr);
+    }
     if (hBody) SendMessageW(hBody, WM_SETFONT, (WPARAM)app.updateFont, TRUE);
 
     int rightEdge = clientW - px(20);
@@ -5191,35 +5210,19 @@ void showUpdateResultWindow(AppState& app,
 
 void showChangelogWindow(AppState& app) {
     const int lang = app.settings.language;
-    std::string verUtf8;
-    for (wchar_t ch : std::wstring(APP_VERSION)) verUtf8.push_back((char)ch);
-    app.settings.lastSeenChangelogVersion = verUtf8;
-    app.settings.saveToRegistry();
-
-    std::wstring title = (lang == UI_LANG_EN)
-        ? (L"KuroCat v" + std::wstring(APP_VERSION) + L" What's New")
-        : (lang == UI_LANG_RU)
-        ? (L"KuroCat v" + std::wstring(APP_VERSION) + L": что нового")
-        : (L"KuroCat v" + std::wstring(APP_VERSION) + L" \u66F4\u65B0\u65E5\u5FD7");
-    std::wstring heading = (lang == UI_LANG_EN)
-        ? (L"Welcome to KuroCat v" + std::wstring(APP_VERSION))
-        : (lang == UI_LANG_RU)
-        ? (L"Добро пожаловать в KuroCat v" + std::wstring(APP_VERSION))
-        : (L"\u6B22\u8FCE\u4F7F\u7528 KuroCat v" + std::wstring(APP_VERSION) + L"\uFF01\u672C\u6B21\u6838\u5FC3\u5347\u7EA7\uFF1A");
-    std::wstring body = pickLang(lang,
-        L"• 紧急修复与致歉：已移除 v1.7.2 中导致贴边卡死和闪退的「拖到屏幕边缘只露头」功能，给大家带来不便深表歉意；从 v1.7.2 升级时若小猫曾停在屏幕外沿，启动后会自动复位至屏幕内。\n\n"
-        L"• Windows 稳定性与闪退修复：修复 GDI+ 临时离屏位图缓存复用冲突、绘制缓冲在提交桌面窗口前未提前释放以及设置开关窄列下 clamp 越界问题，并新增本地崩溃诊断日志（%LOCALAPPDATA%\\KuroCat\\crash.log）。\n\n"
-        L"• 保留 v1.7.2 核心改进：密码框自动闭眼隐私保护、系统 SMTC 耳机识别、重绘设置界面、跨 DPI 显示器拖拽与自定义键盘布局及音频修复。",
-        L"• Emergency Hotfix & Apology: Removed the experimental Edge Peek feature introduced in v1.7.2 that caused edge-stuck and crash issues—we sincerely apologize for the disruption. Any cat parked past a screen edge in v1.7.2 is automatically returned inside the screen on launch.\n\n"
-        L"• Windows Stability & Crash Fixes: Fixed a GDI+ scratch bitmap cache reuse conflict, scoped offscreen bitmap teardown before UpdateLayeredWindow, fixed switch layout clamp bounds, and added a local crash log (%LOCALAPPDATA%\\KuroCat\\crash.log).\n\n"
-        L"• Kept from v1.7.2: Password-field eye closure, SMTC headphone detection, restyled settings UI, multi-DPI dragging, custom keyboard layout & audio fixes.",
-        L"• Срочное исправление и извинения: удалена экспериментальная функция выглядывания из-за края экрана (v1.7.2), вызывавшая зависания и вылеты; приносим искренние извинения за неудобства. Позиция за краем экрана автоматически возвращается внутрь экрана.\n\n"
-        L"• Исправления стабильности Windows: устранён конфликт переиспользования временных битмапов GDI+, освобождение буфера перед UpdateLayeredWindow и переполнение clamp в настройках, а также добавлен локальный журнал сбоев (%LOCALAPPDATA%\\KuroCat\\crash.log).\n\n"
-        L"• Сохранено из v1.7.2: закрытие глаз на паролях, наушники через SMTC, обновлённые настройки, перетаскивание между мониторами с разным DPI и исправления звука."
-    );
+    HMODULE module = GetModuleHandleW(nullptr);
+    HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(IDR_RELEASE_NOTES), RT_RCDATA);
+    std::wstring body = pickLang(lang, L"可在 GitHub 查看发布说明。", L"Release notes are available on GitHub.",
+                                  L"Описание выпуска доступно на GitHub.");
+    if (resource) {
+        const auto* bytes = static_cast<const char*>(LockResource(LoadResource(module, resource)));
+        if (bytes) body = utf8ToWide(release_notes::plainText({bytes, SizeofResource(module, resource)}));
+    }
+    const auto* title = pickLang(lang, L"KuroCat 更新日志", L"What's New in KuroCat", L"Что нового в KuroCat");
     showUpdateResultWindow(
-        app, UpdateDialogKind::UpToDate, title, heading, body, false, false,
-        L"", pickLang(lang,L"知道了",L"Got It",L"Понятно"), L"", L"");
+        app, UpdateDialogKind::ReleaseNotes, title, title, body, false, true,
+        UPDATE_PAGE_URL, pickLang(lang, L"关闭", L"Close", L"Закрыть"),
+        pickLang(lang, L"打开 GitHub 发布页", L"Open GitHub Releases", L"Открыть выпуски GitHub"), L"");
 }
 
 void handleUpdateCheckResult(AppState& app, const UpdateCheckResult& res) {
@@ -5556,6 +5559,16 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(timers),
         utf8ToWide(focus_timer_menu::menuTitle(app.focusTimer, focusTimerNow(), lang)).c_str());
 
+    HMENU food = CreatePopupMenu();
+    AppendMenuW(food, MF_STRING, CMD_FEED_TILAPIA, utf8ToWide(feeding::name(feeding::Snack::Tilapia, lang)).c_str());
+    AppendMenuW(food, MF_STRING, CMD_FEED_PORK, utf8ToWide(feeding::name(feeding::Snack::Pork, lang)).c_str());
+    AppendMenuW(food, MF_STRING, CMD_FEED_CLAM, utf8ToWide(feeding::name(feeding::Snack::Clam, lang)).c_str());
+    if (app.physics.feeding.active()) {
+        AppendMenuW(food, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(food, MF_STRING, CMD_FEED_CANCEL, tr(L"收起零食", L"Put snack away", L"Убрать угощение"));
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(food), tr(L"喂食", L"Feed", L"Покормить"));
+
     // Quick Cat Skin switcher
     HMENU coatMenu = CreatePopupMenu();
     bool customActive = app.skins.find(app.settings.customSkin) != nullptr;
@@ -5566,13 +5579,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::OrangeWhite), CMD_COAT_ORANGE_WHITE, tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Dazed), CMD_COAT_DAZED, tr(L"\u5446\u732B", L"Dazed Cat", L"Растерянный кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Tabby), CMD_COAT_TABBY, tr(L"\u72F8\u82B1\u732B", L"Tabby Cat", L"Полосатый кот"));
-    size_t listed = std::min<size_t>(app.skins.skins.size(), CMD_SKIN_RANGE);
-    if (listed) AppendMenuW(coatMenu, MF_SEPARATOR, 0, nullptr);
-    for (size_t i = 0; i < listed; ++i) {
-        const SkinSpec& s = app.skins.skins[i];
+    const auto choices = app.skins.selectableSkins();
+    const auto selectableCount = std::min<size_t>(choices.size(), CMD_SKIN_RANGE);
+    for (size_t i = 0; i < selectableCount; ++i) {
+        const SkinSpec& s = *choices[i];
         AppendMenuW(coatMenu, MF_STRING | (app.settings.customSkin == s.id ? MF_CHECKED : 0),
                     CMD_SKIN_SELECT_BASE + (UINT)i, utf8ToWide(app.skins.displayName(s)).c_str());
     }
+    const auto listed = std::min<size_t>(app.skins.skins.size(), CMD_SKIN_RANGE);
     if (listed) {
         AppendMenuW(coatMenu, MF_SEPARATOR, 0, nullptr);
         HMENU renameMenu = CreatePopupMenu();
@@ -5671,6 +5685,19 @@ void showContextMenu(AppState& app, POINT screenPt) {
     }
 
     switch (cmd) {
+        case CMD_FEED_TILAPIA:
+        case CMD_FEED_PORK:
+        case CMD_FEED_CLAM:
+            app.settings.isEditMode = false;
+            app.physics.setEdgePeek(kurorig::EdgePeek::Off);
+            app.physics.feeding.offer(static_cast<feeding::Snack>(cmd - CMD_FEED_TILAPIA));
+            if (!app.isVisible) setPetVisible(app, true);
+            app.forceRedraw = true;
+            break;
+        case CMD_FEED_CANCEL:
+            app.physics.feeding = {};
+            app.forceRedraw = true;
+            break;
         case CMD_TOGGLE_VISIBLE:
             setPetVisible(app, !app.isVisible, true);
             break;
@@ -5910,10 +5937,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
             quitApp(app);
             break;
         default:
-            if (cmd >= CMD_SKIN_SELECT_BASE && cmd < CMD_SKIN_SELECT_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_SELECT_BASE < app.skins.skins.size()) {
-                app.settings.overrideSkinIris = false;
-                app.settings.customSkin = app.skins.skins[cmd - CMD_SKIN_SELECT_BASE].id;
-                app.settings.saveToRegistry();
+            if (cmd >= CMD_SKIN_SELECT_BASE && cmd < CMD_SKIN_SELECT_BASE + CMD_SKIN_RANGE) {
+                const auto choices = app.skins.selectableSkins();
+                const size_t index = cmd - CMD_SKIN_SELECT_BASE;
+                if (index < choices.size()) {
+                    app.settings.overrideSkinIris = false;
+                    app.settings.customSkin = choices[index]->id;
+                    app.settings.saveToRegistry();
+                }
             } else if (cmd >= CMD_SKIN_DELETE_BASE && cmd < CMD_SKIN_DELETE_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_DELETE_BASE < app.skins.skins.size()) {
                 confirmDeleteSkin(app, app.skins.skins[cmd - CMD_SKIN_DELETE_BASE].id);
             } else if (cmd >= CMD_SKIN_RENAME_BASE && cmd < CMD_SKIN_RENAME_BASE + CMD_SKIN_RANGE && cmd - CMD_SKIN_RENAME_BASE < app.skins.skins.size()) {
@@ -6129,6 +6160,12 @@ void tickAndRender(AppState& app) {
             computeDefaultOrigin(w, h, x, y);
         gazeRect = {x, y, x + w, y + h};
     }
+    if (app.physics.feeding.phase == feeding::Phase::Holding) {
+        POINT cursor = {};
+        if (GetCursorPos(&cursor))
+            app.physics.feeding.follow((float)(cursor.x - wr.left) * CatPhysics::CanvasWidth / w,
+                                       (float)(cursor.y - wr.top) * CatPhysics::CanvasHeight / h);
+    }
     app.physics.step(dt, gazeRect, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
@@ -6178,7 +6215,7 @@ void tickAndRender(AppState& app) {
                     : CatRenderer::hitTest(cp, app.physics, activeSkin(app));
                 app.physics.updateTailHover(peeking ? nullptr : &cp);
                 const bool overCream = app.physics.hairGrowth.isBald() && isHairCreamPoint(rawCp.x, rawCp.y);
-                if (zone == CatHitZone::Head && !overCream) {
+                if (zone == CatHitZone::Head && !overCream && app.physics.feeding.phase != feeding::Phase::Holding) {
                     bool skipPetForHunt = ((curSkin.renderStyle == SkinRenderStyle::Douni || curSkin.renderStyle == SkinRenderStyle::Beagle) && app.physics.huntIntensity.value > 0.20f);
                     if (!skipPetForHunt && app.hasLastHover) {
                         float d = std::hypot(cp.x - app.lastHoverCanvas.x, cp.y - app.lastHoverCanvas.y);
@@ -6203,8 +6240,10 @@ void tickAndRender(AppState& app) {
                 bool holdClickable = app.rButtonDown || app.pendingMenuAfterAlt;
                 const bool overClock = app.timerClockSeconds >= 0
                     && app.timerClockBounds && app.timerClockBounds->contains(rawCp.x, rawCp.y);
+                const bool overSnack = app.physics.feeding.active() &&
+                    app.physics.feeding.phase != feeding::Phase::Eating && feeding::State::onTray(rawCp.x, rawCp.y);
                 bool clickThrough = !holdClickable && ((app.settings.fullClickThrough && !altHeld)
-                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None && !overClock && !overCream));
+                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None && !overClock && !overCream && !overSnack));
                 setClickThrough(app.hwnd, clickThrough);
             }
         } else {
@@ -6250,6 +6289,7 @@ void tickAndRender(AppState& app) {
     curPose.language = app.settings.language;
     curPose.isMusicPlaying = app.physics.isMusicPlaying;
     curPose.isBald = app.physics.hairGrowth.isBald();
+    curPose.feedingPhase = app.physics.feeding.phase;
     curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
     curPose.passwordFieldFocused = app.physics.passwordFieldFocused;
@@ -6289,7 +6329,7 @@ void tickAndRender(AppState& app) {
 
     const double alarmElapsed = app.timerClockRinging ? focusTimerNow() - app.timerAlarmStarted : -1;
     const bool clockShaking = timer_clock::alarmShakeActive(alarmElapsed);
-    if (!app.forceRedraw && curPose.floatingKeycapCount == 0 && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
+    if (!app.forceRedraw && !app.physics.feeding.moving() && curPose.floatingKeycapCount == 0 && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
         return;
     }
     app.lastRenderedPose = curPose;
@@ -6320,6 +6360,7 @@ void tickAndRender(AppState& app) {
         }
         CatRenderer::drawHairCream(g, app.physics, app.settings);
         CatRenderer::drawRevivePrompt(g, app.physics, app.settings);
+        CatRenderer::drawFeeding(g, app.physics.feeding, app.settings);
         g.Flush(Gdiplus::FlushIntentionSync);
     }
     if (app.settings.obsCaptureMode == 2) {
@@ -6358,7 +6399,7 @@ double desiredFrameInterval(const AppState& app, double now) {
                   (now - app.input.lastMouseMoveTime < 1.5) ||
                   (now - app.input.lastMouseClickTime < 1.5) ||
                   app.physics.petHeadIntensity > 0.05f ||
-                  app.physics.petBodyIntensity > 0.05f ||
+                  app.physics.petBodyIntensity > 0.05f || app.physics.feeding.moving() ||
                   app.physics.isSkinSwapping();
     if (active) return FRAME_INTERVAL; // 60 Hz when active
     if (app.timerClockRinging
@@ -6417,11 +6458,6 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER:
             if (wParam == TIMER_RENDER && app && hwnd == app->hwnd) renderIfDue(*app);
-            else if (wParam == TIMER_CHANGELOG && app && hwnd == app->hwnd) {
-                KillTimer(hwnd, TIMER_CHANGELOG);
-                app->changelogPending = false;
-                showChangelogWindow(*app);
-            }
             return 0;
 
         case WM_WTSSESSION_CHANGE:
@@ -6581,6 +6617,15 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                     return 0;
                 }
+                if (!app->settings.isEditMode && app->physics.feeding.active()) {
+                    const Pt local = CatRenderer::canvasPointToCatSpace(rawCp, app->settings.flipHorizontal, app->settings.rotationDeg);
+                    const bool onHead = CatRenderer::hitTest(local, app->physics, activeSkin(*app)) == CatHitZone::Head;
+                    if (app->physics.feeding.click(rawCp.x, rawCp.y, onHead)) {
+                        if (app->physics.feeding.phase == feeding::Phase::Holding) SetCapture(hwnd);
+                        app->forceRedraw = true;
+                        return 0;
+                    }
+                }
                 if (app->settings.isEditMode) {
                     int hit = CatRenderer::hitTestEditOverlay(rawCp);
                     if (hit == 20) {
@@ -6705,7 +6750,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 wr = catCanvasRect(hwnd);
                 int nx = app->dragStartWinOrigin.x + (cur.x - app->dragStartCursor.x);
                 int ny = app->dragStartWinOrigin.y + (cur.y - app->dragStartCursor.y);
-                app->physics.setEdgePeek((app->physics.isDizzy || app->settings.isEditMode || app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
+                app->physics.setEdgePeek((app->physics.isDizzy || app->physics.feeding.active() || app->settings.isEditMode || app->settings.obsCaptureMode != 0) ? kurorig::EdgePeek::Off
                     : dockDragAtDisplayEdge(cur, wr, app->physics.edgePeek, nx, ny));
                 float stepDx = (float)(nx - wr.left);
                 float stepDy = (float)(ny - wr.top);
@@ -6720,6 +6765,22 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_LBUTTONUP:
+            if (app && !app->isDragging && !app->isRotating && app->activeResizeCorner < 0 &&
+                !app->settings.isEditMode && app->physics.feeding.phase == feeding::Phase::Holding) {
+                const RECT frame = catCanvasRect(hwnd);
+                POINT cursor = {};
+                const int width = frame.right - frame.left, height = frame.bottom - frame.top;
+                if (width > 0 && height > 0 && GetCursorPos(&cursor) && PtInRect(&frame, cursor) &&
+                    !clickOnTimerClock(*app, cursor, frame)) {
+                    const Pt point{(float)(cursor.x - frame.left) * CatPhysics::CanvasWidth / width,
+                                   (float)(cursor.y - frame.top) * CatPhysics::CanvasHeight / height};
+                    const Pt local = CatRenderer::canvasPointToCatSpace(point, app->settings.flipHorizontal, app->settings.rotationDeg);
+                    const bool onHead = CatRenderer::hitTest(local, app->physics, activeSkin(*app)) == CatHitZone::Head;
+                    if (app->physics.feeding.deliver(point.x, point.y, onHead)) app->forceRedraw = true;
+                }
+                if (GetCapture() == hwnd) ReleaseCapture();
+                return 0;
+            }
             if (app && app->isRotating) {
                 app->isRotating = false;
                 ReleaseCapture();
@@ -7446,13 +7507,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     ShowWindow(app.hwnd, app.settings.obsCaptureMode == 2 ? SW_SHOW : SW_SHOWNOACTIVATE);
     app.nextFrameTime = nowSeconds() + FRAME_INTERVAL;
     SetTimer(app.hwnd, TIMER_RENDER, 16, nullptr);
-    {
-        std::string curVerUtf8;
-        for (wchar_t ch : std::wstring(APP_VERSION)) curVerUtf8.push_back((char)ch);
-        if (app.settings.lastSeenChangelogVersion != curVerUtf8) {
-            app.changelogPending = true;
-            SetTimer(app.hwnd, TIMER_CHANGELOG, 1200, nullptr);
-        }
+    if (app.settings.lastSeenChangelogVersion == "1.7.2") {
+        app.settings.lastSeenChangelogVersion = wideToUtf8(APP_VERSION);
+        app.settings.saveToRegistry();
     }
 
     app.audioPollingEnabled.store(app.settings.autoHeadphonesOnMusic, std::memory_order_relaxed);

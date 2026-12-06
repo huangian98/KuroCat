@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include "CatPhysics.hpp"
+#include "../BundledSkinResources.h"
 #include "TabbyCoat.hpp"
 #include "../../shared/CoatPatterns.hpp"
 #include "../../shared/SkinSpec.hpp"
@@ -435,6 +436,43 @@ public:
         const wchar_t* label = kuro_i18n::pick(settings.language, L"涂抹生发霜", L"Apply hair cream", L"Нанести крем");
         RectF labelBounds(x + 33, y, kurorig::CreamWidth - 37, kurorig::CreamHeight);
         g.DrawString(label, -1, &font, labelBounds, &format, &ink);
+    }
+
+    static void drawFeeding(Gdiplus::Graphics& g, const feeding::State& state, const CatSettings& settings) {
+        if (!state.active() || settings.isEditMode) return;
+        using namespace Gdiplus;
+        using namespace kurorig;
+        static const auto assets = [] {
+            const int resourceIds[] = {IDR_SNACK_TILAPIA, IDR_SNACK_PORK, IDR_SNACK_CLAM};
+            std::array<SkinDecoration, 3> decoded;
+            HMODULE module = GetModuleHandleW(nullptr);
+            for (size_t i = 0; i < decoded.size(); ++i) {
+                HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(resourceIds[i]), RT_RCDATA);
+                if (!resource) continue;
+                const auto* bytes = static_cast<const uint8_t*>(LockResource(LoadResource(module, resource)));
+                if (bytes) decoded[i].png.assign(bytes, bytes + SizeofResource(module, resource));
+            }
+            return decoded;
+        }();
+        if (auto* sprite = decorationBitmap(assets[static_cast<size_t>(state.snack)])) {
+            const float scale = SnackSize * state.spriteScale() / static_cast<float>(std::max(sprite->GetWidth(), sprite->GetHeight()));
+            const float w = sprite->GetWidth() * scale, h = sprite->GetHeight() * scale;
+            g.DrawImage(sprite, RectF(state.x - w / 2, state.y - h / 2, w, h));
+        }
+        if (state.phase == feeding::Phase::Eating) return;
+        const wchar_t* text = state.phase == feeding::Phase::Ready
+            ? kuro_i18n::pick(settings.language, L"点击拿起", L"Pick up", L"Взять")
+            : kuro_i18n::pick(settings.language, L"喂到小猫嘴边", L"Feed the cat", L"Покормить");
+        const RectF box(SnackTrayX - SnackHitRadius, SnackTrayY + SnackHitRadius - 4, SnackHitRadius * 2, SnackLabelHeight);
+        GraphicsPath background;
+        addRoundedRect(background, box.X, box.Y, box.Width, box.Height, SnackLabelHeight / 2);
+        SolidBrush dark(Color(255, 41, 35, 56)), ink(Color(255, 255, 255, 255));
+        g.FillPath(&dark, &background);
+        Font font(L"Segoe UI", 10.0f, FontStyleBold, UnitPixel);
+        StringFormat format;
+        format.SetAlignment(StringAlignmentCenter);
+        format.SetLineAlignment(StringAlignmentCenter);
+        g.DrawString(text, -1, &font, box, &format, &ink);
     }
 
     static void drawRevivePrompt(Gdiplus::Graphics& g, const CatPhysics& physics, const CatSettings& settings) {

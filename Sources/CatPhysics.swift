@@ -284,7 +284,7 @@ final class CatSettings {
     var overrideSkinIris: Bool {
         didSet { UserDefaults.standard.set(overrideSkinIris, forKey: "KuroCat.OverrideSkinIris") }
     }
-    /// Content id of the imported .kurocat skin in use; empty = the built-in coatTheme.
+    /// Content ID of the bundled or imported .kurocat skin in use; empty uses coatTheme.
     var customSkin: String {
         didSet { UserDefaults.standard.set(customSkin, forKey: "KuroCat.CustomSkin") }
     }
@@ -295,7 +295,7 @@ final class CatSettings {
     private var cachedKBRev: Int = -1
     private var cachedKBValue: KeyboardSkinSpec?
 
-    /// The skin the renderer draws: the imported one while its file still exists, else the built-in coat.
+    /// Resolve the selected .kurocat skin, with the built-in coat as a fallback.
     var activeSkin: SkinSpec {
         let lib = SkinLibrary.shared
         let key = customSkin.isEmpty ? "coat:\(coatTheme.rawValue)" : "custom:\(customSkin)"
@@ -603,7 +603,95 @@ struct HairGrowth {
     }
 }
 
+enum CatSnack: Int, CaseIterable {
+    case tilapia, pork, clam
+
+    var name: String {
+        switch self {
+        case .tilapia: return L("罗非鱼", "Tilapia", "Тилапия")
+        case .pork: return L("红烧肉", "Braised pork", "Тушёная свинина")
+        case .clam: return L("蛤蜊", "Clam", "Моллюск")
+        }
+    }
+
+    var assetName: String {
+        switch self {
+        case .tilapia: return "tilapia"
+        case .pork: return "braised-pork"
+        case .clam: return "clam"
+        }
+    }
+}
+
+struct CatFeeding {
+    enum Phase { case idle, ready, holding, eating }
+
+    static let tray = CGPoint(x: KuroRig.snackTrayX, y: KuroRig.snackTrayY)
+    private static let biteDuration: CGFloat = 0.24
+    private(set) var snack: CatSnack = .tilapia
+    private(set) var phase: Phase = .idle
+    private(set) var position = CatFeeding.tray
+    private(set) var elapsed: CGFloat = 0
+
+    var active: Bool { phase != .idle }
+    var moving: Bool { phase == .holding || phase == .eating }
+
+    mutating func offer(_ kind: CatSnack) {
+        self = CatFeeding()
+        snack = kind
+        phase = .ready
+    }
+
+    static func onTray(_ point: CGPoint) -> Bool {
+        abs(point.x - tray.x) <= KuroRig.snackHitRadius && point.y >= tray.y - KuroRig.snackHitRadius &&
+            point.y <= tray.y + KuroRig.snackHitRadius + KuroRig.snackLabelHeight
+    }
+
+    mutating func follow(_ point: CGPoint) {
+        guard phase == .holding else { return }
+        let margin = KuroRig.snackSize / 2
+        position = CGPoint(x: min(KuroRig.canvasWidth - margin, max(margin, point.x)),
+                           y: min(KuroRig.canvasHeight - margin, max(margin, point.y)))
+    }
+
+    mutating func deliver(_ point: CGPoint, onHead: Bool) -> Bool {
+        guard phase == .holding, onHead else { return false }
+        position = point
+        elapsed = 0
+        phase = .eating
+        return true
+    }
+
+    mutating func click(_ point: CGPoint, onHead: Bool) -> Bool {
+        if deliver(point, onHead: onHead) { return true }
+        guard Self.onTray(point) else { return false }
+        if phase == .ready {
+            phase = .holding
+            follow(point)
+            return true
+        }
+        if phase == .holding {
+            offer(snack)
+            return true
+        }
+        return false
+    }
+
+    var spriteScale: CGFloat {
+        phase == .eating ? 1 - 0.28 * floor(elapsed / Self.biteDuration) : 1
+    }
+
+    mutating func step(_ dt: CGFloat) -> Bool {
+        guard phase == .eating else { return false }
+        elapsed += dt
+        guard elapsed >= 3 * Self.biteDuration else { return false }
+        phase = .idle
+        return true
+    }
+}
+
 final class CatPhysics {
+    var feeding = CatFeeding()
     // Logical canvas dimensions
     static let canvasSize = CGSize(width: 360, height: 320)
 
@@ -1250,6 +1338,17 @@ final class CatPhysics {
         let curLastMouseMove = scripted?.lastMouseMoveTime ?? engine.lastMouseMoveTime
         let curLastMouseClick = scripted?.lastMouseClickTime ?? engine.lastMouseClickTime
         let curLastKeyTime = scripted?.lastKeyActivityTime ?? engine.lastKeyActivityTime
+
+        if feeding.step(dt) {
+            lastPetTime = now
+            sleepiness = 0
+            petHeadIntensity = max(petHeadIntensity, 0.78)
+            let point = feeding.position
+            for dx in [-18, 0, 18] as [CGFloat] {
+                sparkles.append(PurrSparkle(position: CGPoint(x: point.x + dx, y: point.y - 12),
+                                           velocity: CGPoint(x: dx, y: -24), isSleepZ: false))
+            }
+        }
 
         if hairGrowth.applyCreamIfDue(now: now) {
             lastPetTime = now
@@ -2656,7 +2755,20 @@ final class SkinLibrary {
     private(set) var skins: [SkinSpec] = []   // sorted by name
     private(set) var revision: Int = 0
 
-    private init() { reload() }
+    private let bundledSkins: [SkinSpec]
+
+    init(bundledDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("BundledSkins")) {
+        bundledSkins = ["鼠鼠", "星际大使"].compactMap { name in
+            guard let file = bundledDirectory?.appendingPathComponent("\(name).kurocat") else { return nil }
+            return try? SkinSpec.load(contentsOf: file)
+        }
+        reload()
+    }
+
+    var selectableSkins: [SkinSpec] {
+        let bundledIDs = Set(bundledSkins.map(\.id))
+        return bundledSkins + skins.filter { !bundledIDs.contains($0.id) }
+    }
 
     static let customDirectoryKey = "KuroCat.CustomSkinsDirectory"
 
@@ -2692,7 +2804,11 @@ final class SkinLibrary {
     }
 
     func skin(id: String) -> SkinSpec? {
-        id.isEmpty ? nil : skins.first { $0.id == id }
+        bundledSkins.first { $0.id == id } ?? importedSkin(id: id)
+    }
+
+    func importedSkin(id: String) -> SkinSpec? {
+        skins.first { $0.id == id }
     }
 
     /// Validates `url`, copies it into the skins folder and returns the new skin's id.
@@ -2740,9 +2856,10 @@ final class SkinLibrary {
         return (removed, failed)
     }
 
-    /// Display name with short ID suffix when multiple imported skins share the same name.
+    /// Add a short ID to an imported skin when another choice has the same name.
     func displayName(for skin: SkinSpec) -> String {
-        let dupCount = skins.filter { $0.name == skin.name }.count
+        if bundledSkins.contains(where: { $0.id == skin.id }) { return skin.name }
+        let dupCount = selectableSkins.filter { $0.name == skin.name }.count
         if dupCount > 1 {
             return "\(skin.name) (#\(skin.id.prefix(4)))"
         }
@@ -3058,6 +3175,11 @@ enum KuroRig {
     static let edgePeekHitBottom: CGFloat = 180.0
     static let revivePromptY: CGFloat = 52.0
     static let revivePromptHeight: CGFloat = 22.0
+    static let snackTrayX: CGFloat = 49.0
+    static let snackTrayY: CGFloat = 150.0
+    static let snackSize: CGFloat = 78.0
+    static let snackHitRadius: CGFloat = 38.0
+    static let snackLabelHeight: CGFloat = 18.0
 
     static let gamepadHitHalfWidth: CGFloat = 62.0
     static let gamepadHitTop: CGFloat = -28.0
