@@ -3365,7 +3365,7 @@ static guint desiredFrameIntervalMs(const LinuxApp& app, bool clockShaking = fal
         || app.physics.huntIntensity.value > 0.02f
         || app.physics.feeding.moving()
         || app.physics.dizzyIntensity.value > 0.02f
-        || app.physics.angerIntensity.value > 0.02f
+        || app.physics.cursorSwat.active() || app.physics.angerIntensity.value > 0.02f
         || app.physics.petHeadIntensity > 0.02f || app.physics.petBodyIntensity > 0.02f
         || app.physics.isSkinSwapping();
     if (busy) return 33;
@@ -3721,6 +3721,8 @@ static gboolean onFrameTick(gpointer) {
     const int winX = logicalX * cursorScale, winY = logicalY * cursorScale;
     const int winW = g_app->winW * cursorScale, winH = g_app->winH * cursorScale;
 
+    Pt swatPoint{};
+    const Pt* swatCursor = nullptr;
     const bool wasBald = g_app->physics.hairGrowth.isBald();
     // Petting detection using global cursor position (works in Smart AND Full Click-Through modes!)
     if (!obsHidden && g_app->input.hasExactCursorPosition() &&
@@ -3732,6 +3734,8 @@ static gboolean onFrameTick(gpointer) {
                 (cur.y - (float)winY) / (float)winH * CatPhysics::CanvasHeight
             };
             Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, g_app->settings.flipHorizontal, g_app->settings.rotationDeg);
+            swatPoint = cp;
+            swatCursor = &swatPoint;
             const bool peeking = g_app->physics.edgePeek != kurorig::EdgePeek::Off;
             CatHitZone zone = peeking ? CatHitZone::None : CatRenderer::hitTest(cp, g_app->physics, activeSkin(*g_app));
             g_app->physics.updateTailHover(peeking ? nullptr : &cp);
@@ -3780,7 +3784,7 @@ static gboolean onFrameTick(gpointer) {
     updateGamepad(*g_app,now,dt,curSkin.supportsGamepad());
     for (int i = 0; i < substeps; ++i) {
         g_app->physics.step(dt / (float)substeps, (float)winX, (float)winY, (float)winW,
-                            g_app->input, g_app->settings, curSkin.typingStyle, curSkin.renderStyle, isClassicBuiltIn);
+                            g_app->input, g_app->settings, curSkin.typingStyle, curSkin.renderStyle, isClassicBuiltIn, swatCursor);
     }
     g_app->keySound.updatePurrMood(std::max(g_app->physics.petHeadIntensity, g_app->physics.petBodyIntensity),
                                    g_app->physics.sleepiness,
@@ -3814,6 +3818,7 @@ static gboolean onFrameTick(gpointer) {
         bool skinSwapping = false;
         bool clockShaking = false;
         bool isBald = false;
+        bool swatting = false;
         feeding::Phase feedingPhase = feeding::Phase::Idle;
     };
     static RenderedPoseSnapshot s_lastDrawn;
@@ -3834,6 +3839,7 @@ static gboolean onFrameTick(gpointer) {
     bool dirty = !s_lastDrawn.valid || gamepadPoseChanged || ph.holdsGamepad()
         || ph.isSkinSwapping() || s_lastDrawn.skinSwapping != ph.isSkinSwapping()
         || s_lastDrawn.isBald != ph.hairGrowth.isBald()
+        || ph.cursorSwat.active() || s_lastDrawn.swatting
         || s_lastDrawn.feedingPhase != ph.feeding.phase
         || want < 50 || s_lastDrawn.clockShaking
         || g_app->isDragging || g_app->isRotating || g_app->activeResizeCorner >= 0 || g_app->demoActive
@@ -3874,6 +3880,7 @@ static gboolean onFrameTick(gpointer) {
         s_lastDrawn.skinId = curSkin.id; s_lastDrawn.kbSkinId = kbId;
         s_lastDrawn.skinSwapping = ph.isSkinSwapping();
         s_lastDrawn.isBald = ph.hairGrowth.isBald();
+        s_lastDrawn.swatting = ph.cursorSwat.active();
         s_lastDrawn.feedingPhase = ph.feeding.phase;
         s_lastDrawn.scale = st.scale; s_lastDrawn.rotationDeg = st.rotationDeg;
         s_lastDrawn.flipHorizontal = st.flipHorizontal;

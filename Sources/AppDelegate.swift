@@ -762,7 +762,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasBlinking = physics.isBlinking
         let wasYawning = physics.isYawning
         let wasToastActive = view.toastActive
-        physics.step(dt: dt, windowFrameInScreen: physicsFrame)
+        let settings = CatSettings.shared
+        let cursorSwatAllowed = !view.isDraggingOrResizing && !(settings.obsCaptureMode > 0 && settings.obsHideDesktop)
+        physics.step(dt: dt, windowFrameInScreen: physicsFrame, cursorSwatAllowed: cursorSwatAllowed)
         KeySoundEngine.shared.updatePurrMood(
             petIntensity: Float(max(physics.petHeadIntensity, physics.petBodyIntensity)),
             sleepiness: Float(physics.sleepiness),
@@ -780,7 +782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let mouseNearPet = mouseMoving && windowFrame.insetBy(dx: -24, dy: -24).contains(input.lastMouseLocation)
         let isAsleep = physics.sleepiness >= 0.95
         let hasActiveSparkles = physics.sparkles.contains { !$0.isSleepZ }
-        let hasMotion = hasActiveSparkles || physics.feeding.moving || !physics.floatingKeycaps.isEmpty
+        let hasMotion = hasActiveSparkles || physics.cursorSwat.active || physics.feeding.moving || !physics.floatingKeycaps.isEmpty
             || physics.isSkinSwapping
             || !physics.keyGlow.isEmpty || !physics.tabletTrail.isEmpty
             || physics.kbSparkTimer > 0.005

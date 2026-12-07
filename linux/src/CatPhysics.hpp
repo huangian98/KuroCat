@@ -1,4 +1,5 @@
 #pragma once
+#include "../../shared/CursorSwat.hpp"
 #include "../../shared/HairGrowth.hpp"
 #include <cmath>
 #include <vector>
@@ -373,6 +374,7 @@ public:
     Spring1D scruffSwingY{0.0f};
     Spring1D scruffTailSwing{0.0f};
     Spring1D lieIntensity{0.0f};
+    kuro_swat::CursorSwat cursorSwat;
     Spring1D angerIntensity{0.0f};
     Spring1D dizzyIntensity{0.0f};
     float dizzyPhase = 0.0f;
@@ -774,7 +776,7 @@ public:
     void step(float rawDt, float winX, float winY, float winW, const InputEngine& engine, const CatSettings& settings,
               SkinTypingStyle typingStyle = SkinTypingStyle::Standard,
               SkinRenderStyle renderStyle = SkinRenderStyle::Standard,
-              bool isClassicBuiltIn = false) {
+              bool isClassicBuiltIn = false, const Pt* swatCursor = nullptr) {
         float dt = std::min(rawDt, 1.0f / 25.0f);
         time += dt;
 
@@ -1010,6 +1012,14 @@ public:
         }
         angerIntensity.step(dt, 70.0f, 14.0f);
         float anger = std::clamp(angerIntensity.value, 0.0f, 1.0f);
+
+        const bool canSwat = !settings.isEditMode && !isScruffDragging_ && scruff < 0.08f
+            && !isDizzy && dizzy < 0.15f && lie < 0.25f && edgePeek == kurorig::EdgePeek::Off
+            && feeding.phase != feeding::Phase::Holding && feeding.phase != feeding::Phase::Eating;
+        const bool comic = renderStyle == SkinRenderStyle::Douni || renderStyle == SkinRenderStyle::Beagle;
+        const float swatCenterX = (comic ? kurorig::SwatComicCenterX : SeatAnchor.x) + bodyShiftX.value;
+        cursorSwat.step(dt, anger, canSwat, swatCursor != nullptr,
+                        swatCursor ? swatCursor->x : 0.0f, swatCursor ? swatCursor->y : 0.0f, swatCenterX);
 
         constexpr double tapHoldWindow = 0.14;
         bool mouseRecent = (now - engine.lastMouseMoveTime < 2.2) || engine.leftMouseDown || engine.rightMouseDown || engine.otherMouseDown;
@@ -1323,11 +1333,12 @@ public:
             targetShiftX = (avgX - 184.0f) * 0.14f;
             targetBodyTilt = (avgX - 184.0f) * 0.0011f;
         }
-        bodyShiftX.target = std::clamp(targetShiftX, -16.0f, 16.0f);
+        const Pt biteLunge = cursorSwat.biteLunge<Pt>();
+        bodyShiftX.target = std::clamp(std::clamp(targetShiftX, -16.0f, 16.0f) + biteLunge.x, -23.0f, 23.0f);
         bodyTilt.target = std::clamp(targetBodyTilt, -0.12f, 0.12f) + scruffSwing.value * scruff;
         bodySquash.target = 1.0f - hunt * 0.11f + scruff * 0.16f;
         headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5f : (sleepiness * 5.0f * (1.0f - classicSleepBlend) + hunt * 10.5f))
-            - scruff * 10.0f;
+            - scruff * 10.0f + biteLunge.y;
         earFold.target = std::max(petHeadIntensity * 0.7f, petBodyIntensity * 0.45f) + sleepiness * 0.25f * (1.0f - 0.45f * classicSleepBlend) - hunt * 0.18f
             + scruff * 0.35f + anger * 0.45f + dizzy * 0.35f;
         earTwitch.target = 0.0f;

@@ -623,6 +623,69 @@ enum CatSnack: Int, CaseIterable {
     }
 }
 
+struct CursorSwat {
+    private static let strike: CGFloat = 0.075
+    private static let swatDuration: CGFloat = 0.24
+    private static let biteDuration: CGFloat = 0.29
+
+    private var remaining: CGFloat = 0
+    private var cooldown: CGFloat = 0
+    private var leftPaw = false
+    private var biting = false
+    private var biteDirection = CGPoint.zero
+    private(set) var target = CGPoint.zero
+
+    var active: Bool { remaining > 0 }
+
+    var biteOpen: CGFloat {
+        guard active && biting else { return 0 }
+        let elapsed = Self.biteDuration - remaining
+        return max(0, min(1, elapsed / 0.05, (0.15 - elapsed) / 0.04))
+    }
+
+    var biteLunge: CGPoint {
+        guard active && biting else { return .zero }
+        let progress = max(0, min(1, (Self.biteDuration - remaining) / 0.12, remaining / 0.17))
+        return CGPoint(x: biteDirection.x * KuroRig.biteLungeX * progress,
+                       y: biteDirection.y * KuroRig.biteLungeY * progress)
+    }
+
+    func blend(left: Bool) -> CGFloat {
+        guard active, !biting, left == leftPaw else { return 0 }
+        let t = max(0, min(1, (Self.swatDuration - remaining) / Self.strike,
+                           remaining / (Self.swatDuration - Self.strike)))
+        return t * t * (3 - 2 * t)
+    }
+
+    func tip(left: Bool, normal: CGPoint, origin: CGPoint = .zero, scale: CGFloat = 1) -> CGPoint {
+        let amount = blend(left: left)
+        return CGPoint(x: normal.x + ((target.x - origin.x) / scale - normal.x) * amount,
+                       y: normal.y + ((target.y - origin.y) / scale - normal.y) * amount)
+    }
+
+    mutating func step(dt: CGFloat, anger: CGFloat, canSwat: Bool, cursor: CGPoint?, centerX: CGFloat) {
+        guard canSwat else {
+            self = Self()
+            return
+        }
+        remaining = max(0, remaining - dt)
+        cooldown = max(0, cooldown - dt)
+        guard let cursor, anger >= 0.36, cooldown == 0,
+              hypot((cursor.x - centerX) / KuroRig.swatReachX, (cursor.y - KuroRig.swatCenterY) / KuroRig.swatReachY) <= 1
+        else { return }
+
+        let dx = (cursor.x - centerX) / KuroRig.biteReachX
+        let dy = (cursor.y - KuroRig.biteCenterY) / KuroRig.biteReachY
+        // Near the face, alternate a paw strike with a quick snap.
+        biting = !biting && hypot(dx, dy) <= 1
+        biteDirection = CGPoint(x: dx, y: dy)
+        leftPaw = cursor.x < centerX
+        target = cursor
+        remaining = biting ? Self.biteDuration : Self.swatDuration
+        cooldown = biting ? 0.37 : 0.30
+    }
+}
+
 struct CatFeeding {
     enum Phase { case idle, ready, holding, eating }
 
@@ -793,6 +856,7 @@ final class CatPhysics {
     var scruffSwingY = Spring1D(0)    // vertical inertia while dragged (+ = stretches down when lifted up, - = floats up when dropped)
     var scruffTailSwing = Spring1D(0) // looser secondary tail whip/billow while dragged
     var lieIntensity = Spring1D(0)    // 0 = sitting, 1 = lying cozily on keyboard while idle
+    var cursorSwat = CursorSwat()
     var angerIntensity = Spring1D(0)  // 0 = calm, 1 = angry
     var dizzyIntensity = Spring1D(0)  // 0 = clear, 1 = dizzy spiral eyes + slumped beside keyboard
     /// True while the cat lies down or sits up; a cat lying still (asleep) is not changing.
@@ -1305,9 +1369,28 @@ final class CatPhysics {
         }
     }
 
+    /// Maps a point in unflipped, unrotated 360x320 canvas coordinates into cat-local coordinates.
+    static func canvasPointToCatSpace(_ p: CGPoint, flipped: Bool, rotationDeg: CGFloat) -> CGPoint {
+        var x = p.x
+        var y = p.y
+        if abs(rotationDeg) > 0.05 {
+            let rad = rotationDeg * .pi / 180.0
+            let fitScale = 1.0 - abs(sin(rad)) * 0.14
+            let dx = x - 180.0
+            let dy = y - 160.0
+            let c = cos(-rad), s = sin(-rad)
+            x = 180.0 + (dx * c - dy * s) / fitScale
+            y = 160.0 + (dx * s + dy * c) / fitScale
+        }
+        if flipped {
+            x = canvasSize.width - x
+        }
+        return CGPoint(x: x, y: y)
+    }
+
     // MARK: - 60 FPS Simulation Step
 
-    func step(dt rawDt: CGFloat, windowFrameInScreen: CGRect, scripted: ScriptedFrameInput? = nil) {
+    func step(dt rawDt: CGFloat, windowFrameInScreen: CGRect, cursorSwatAllowed: Bool = true, scripted: ScriptedFrameInput? = nil) {
         let engine = InputEngine.shared
         let totalDt = max(0, min(rawDt, 0.15))
         let now = scripted?.now ?? CACurrentMediaTime()
@@ -1317,11 +1400,11 @@ final class CatPhysics {
         let subSteps = totalDt > (1.0 / 28.0) ? min(4, Int(ceil(totalDt / (1.0 / 30.0)))) : 1
         let dt = totalDt / CGFloat(subSteps)
         for _ in 0..<subSteps {
-            stepSingle(dt: dt, now: now, windowFrameInScreen: windowFrameInScreen, scripted: scripted)
+            stepSingle(dt: dt, now: now, windowFrameInScreen: windowFrameInScreen, cursorSwatAllowed: cursorSwatAllowed, scripted: scripted)
         }
     }
 
-    private func stepSingle(dt: CGFloat, now: CFTimeInterval, windowFrameInScreen: CGRect, scripted: ScriptedFrameInput?) {
+    private func stepSingle(dt: CGFloat, now: CFTimeInterval, windowFrameInScreen: CGRect, cursorSwatAllowed: Bool, scripted: ScriptedFrameInput?) {
         time += dt
 
         let engine = InputEngine.shared
@@ -1584,6 +1667,20 @@ final class CatPhysics {
         }
         angerIntensity.step(dt: dt, stiffness: 70, damping: 14)
         let anger = max(0, min(1, angerIntensity.value))
+
+        let canSwat = cursorSwatAllowed && !CatSettings.shared.isEditMode && !isScruffDragging && scruff < 0.08
+            && !isDizzy && dizzy < 0.15 && lie < 0.25 && edgePeek == nil
+            && feeding.phase != .holding && feeding.phase != .eating
+        var swatCursor: CGPoint?
+        if canSwat && (anger >= 0.32 || cursorSwat.active) && windowFrameInScreen.contains(curMouseLoc) {
+            let raw = CGPoint(x: (curMouseLoc.x - windowFrameInScreen.minX) * Self.canvasSize.width / windowFrameInScreen.width,
+                              y: (windowFrameInScreen.maxY - curMouseLoc.y) * Self.canvasSize.height / windowFrameInScreen.height)
+            swatCursor = Self.canvasPointToCatSpace(raw, flipped: CatSettings.shared.flipHorizontal,
+                                                   rotationDeg: CatSettings.shared.rotationDeg)
+        }
+        let comic = activeSkin.renderStyle == .douni || activeSkin.renderStyle == .beagle
+        let swatCenterX = (comic ? KuroRig.swatComicCenterX : Self.seatAnchor.x) + bodyShiftX.value
+        cursorSwat.step(dt: dt, anger: anger, canSwat: canSwat, cursor: swatCursor, centerX: swatCenterX)
 
         // 3. Determine limb targets (Left Paw, Right Paw, 3rd-Key Hind Foot!)
         let tapHoldWindow: CFTimeInterval = 0.14
@@ -1908,7 +2005,8 @@ final class CatPhysics {
             targetShiftX = (avgX - 184) * 0.14
             targetBodyTilt = (avgX - 184) * 0.0011
         }
-        bodyShiftX.target = max(-16, min(16, targetShiftX))
+        let biteLunge = cursorSwat.biteLunge
+        bodyShiftX.target = max(-23, min(23, max(-16, min(16, targetShiftX)) + biteLunge.x))
         bodyTilt.target = max(-0.12, min(0.12, targetBodyTilt)) + scruffSwing.value * scruff
         // Keep body sleek & natural during lie/dizzy (zero fat distortion; renderer handles smooth rigid fall & forward sprawl!)
         bodySquash.target = 1.0 - hunt * 0.11 + scruff * 0.16
@@ -1916,7 +2014,7 @@ final class CatPhysics {
         let classicSleepBlend: CGFloat = ["builtin:0", "builtin:1", "builtin:2", "builtin:3"].contains(CatSettings.shared.activeSkin.id)
             ? lie * lie * (3.0 - 2.0 * lie) : 0
         headOffsetY.target = ((leftPawTyping || rightPawTyping) ? 3.5 : (sleepiness * 5.0 * (1.0 - classicSleepBlend) + hunt * 10.5))
-            - scruff * 10.0
+            - scruff * 10.0 + biteLunge.y
         earFold.target = max(petHeadIntensity * 0.7, petBodyIntensity * 0.45) + sleepiness * 0.25 * (1.0 - classicSleepBlend) - hunt * 0.18
             + scruff * 0.35 + anger * 0.45 + dizzy * 0.35
         earTwitch.target = 0
@@ -3180,6 +3278,21 @@ enum KuroRig {
     static let snackSize: CGFloat = 78.0
     static let snackHitRadius: CGFloat = 38.0
     static let snackLabelHeight: CGFloat = 18.0
+    static let swatComicCenterX: CGFloat = 238.0
+    static let swatCenterY: CGFloat = 167.0
+    static let swatReachX: CGFloat = 94.0
+    static let swatReachY: CGFloat = 68.0
+    static let biteCenterY: CGFloat = 139.0
+    static let biteReachX: CGFloat = 36.0
+    static let biteReachY: CGFloat = 34.0
+    static let biteLungeX: CGFloat = 17.0
+    static let biteLungeY: CGFloat = 14.0
+    static let biteMouthX: CGFloat = 9.0
+    static let biteMouthY: CGFloat = 5.8
+    static let biteBeagleMouthX: CGFloat = -28.0
+    static let biteBeagleMouthY: CGFloat = 70.0
+    static let biteDouniMouthX: CGFloat = 589.0
+    static let biteDouniMouthY: CGFloat = 326.0
 
     static let gamepadHitHalfWidth: CGFloat = 62.0
     static let gamepadHitTop: CGFloat = -28.0

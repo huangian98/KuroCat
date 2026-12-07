@@ -116,7 +116,7 @@ private struct RenderedPose {
             : -1
 
         let pet = max(physics.petHeadIntensity, physics.petBodyIntensity)
-        hasEffects = !physics.sparkles.isEmpty
+        hasEffects = physics.cursorSwat.active || !physics.sparkles.isEmpty
             || !physics.floatingKeycaps.isEmpty || !physics.keyGlow.isEmpty
             || !physics.tabletTrail.isEmpty || physics.kbSparkTimer > 0.005
             || physics.angerIntensity.value > 0.02 || physics.dizzyIntensity.value > 0.02

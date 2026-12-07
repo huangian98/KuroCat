@@ -135,23 +135,8 @@ enum CatRenderer {
         CGPoint(x: 350, y: 310)  // 3: bottom-right
     ]
 
-    /// Maps a point in unflipped, unrotated 360x320 canvas coordinates into cat-local coordinates.
     static func canvasPointToCatSpace(_ p: CGPoint, flipped: Bool, rotationDeg: CGFloat) -> CGPoint {
-        var x = p.x
-        var y = p.y
-        if abs(rotationDeg) > 0.05 {
-            let rad = rotationDeg * .pi / 180.0
-            let fitScale = 1.0 - abs(sin(rad)) * 0.14
-            let dx = x - 180.0
-            let dy = y - 160.0
-            let c = cos(-rad), s = sin(-rad)
-            x = 180.0 + (dx * c - dy * s) / fitScale
-            y = 160.0 + (dx * s + dy * c) / fitScale
-        }
-        if flipped {
-            x = CatPhysics.canvasSize.width - x
-        }
-        return CGPoint(x: x, y: y)
+        CatPhysics.canvasPointToCatSpace(p, flipped: flipped, rotationDeg: rotationDeg)
     }
 
     /// Edit-mode hit test in unflipped 360x320 canvas coordinates:
@@ -5016,6 +5001,8 @@ enum CatRenderer {
         let yawRad = yaw * KuroRig.yawPerUnit              // ~±28.5° authentic head turn
         let pitchRad = pitch * KuroRig.pitchPerUnit          // ~±20.5° authentic head nod
 
+        let bite = physics.cursorSwat.biteOpen
+        let biteCenter = projectHead3D(x: 0, y: 15 + 2 * bite, z: 30.2, yawRad: yawRad, pitchRad: pitchRad).pt
         if physics.hairGrowth.isBald {
             drawBaldScalp(in: ctx, scaleX: min(1, skin.shape.cheekFullness))
         }
@@ -5026,6 +5013,7 @@ enum CatRenderer {
                 drawDouniAngerVein(in: ctx, center: CGPoint(x: KuroRig.scalpHalfWidth, y: KuroRig.scalpTop),
                                    scale: 0.18, alpha: min(1, physics.angerIntensity.value))
             }
+            drawCursorBite(in: ctx, at: biteCenter, opening: bite)
             ctx.restoreGState()
             return
         }
@@ -5053,7 +5041,7 @@ enum CatRenderer {
                 ctx.addPath(nPath)
                 ctx.fillPath()
             }
-            if showMouth, let mouthColor = skin.palette.mouth, physics.yawnAmount < 0.15 {
+            if showMouth, let mouthColor = skin.palette.mouth, physics.yawnAmount < 0.15, bite <= 0.06 {
                 let mouthL = projectHead3D(x: -4.2, y: 12.2, z: 28.4, yawRad: yawRad, pitchRad: pitchRad).pt
                 let mouthM = projectHead3D(x: 0, y: 11.2, z: 28.8, yawRad: yawRad, pitchRad: pitchRad).pt
                 let mouthR = projectHead3D(x: 4.2, y: 12.2, z: 28.4, yawRad: yawRad, pitchRad: pitchRad).pt
@@ -5070,7 +5058,9 @@ enum CatRenderer {
         }
 
         if usesPatternedMuzzle(skin) { drawPatternedMuzzle(in: ctx, yawRad: yawRad, pitchRad: pitchRad) }
-        if physics.yawnAmount > 0.03 {
+        if bite > 0.06 {
+            drawCursorBite(in: ctx, at: biteCenter, opening: bite)
+        } else if physics.yawnAmount > 0.03 {
             drawYawnMouth(in: ctx, yawRad: yawRad, pitchRad: pitchRad, yawn: physics.yawnAmount, skin: skin)
         }
 
@@ -5099,6 +5089,26 @@ enum CatRenderer {
             ctx.restoreGState()
         }
 
+        ctx.restoreGState()
+    }
+
+    private static func drawCursorBite(in ctx: CGContext, at center: CGPoint, opening: CGFloat, scale: CGFloat = 1) {
+        guard opening > 0.06 else { return }
+        let rx = KuroRig.biteMouthX * scale * (0.6 + 0.4 * opening)
+        let ry = KuroRig.biteMouthY * scale * opening
+        ctx.saveGState()
+        ctx.translateBy(x: center.x, y: center.y)
+        ctx.setFillColor(CGColor(red: 0.25, green: 0.07, blue: 0.11, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: -rx, y: -ry, width: 2 * rx, height: 2 * ry))
+        ctx.setFillColor(CGColor(red: 1, green: 0.95, blue: 0.84, alpha: 1))
+        ctx.beginPath()
+        for side: CGFloat in [-1, 1] {
+            ctx.move(to: CGPoint(x: side * rx * 0.23, y: -ry * 0.78))
+            ctx.addLine(to: CGPoint(x: side * rx * 0.60, y: -ry * 0.63))
+            ctx.addLine(to: CGPoint(x: side * rx * 0.40, y: ry * 0.32))
+            ctx.closePath()
+        }
+        ctx.fillPath()
         ctx.restoreGState()
     }
 
@@ -5718,9 +5728,9 @@ enum CatRenderer {
         let gamepad = skin.supportsGamepad && physics.holdsGamepad
         let holdingPen = !gamepad && physics.isTabletActive && physics.leftPawOnMouse
             && physics.dizzyIntensity.value <= 0.35 && physics.lieIntensity.value <= 0.45
-        let lPos = gamepad ? physics.gamepad.paw(onLeft:true,time:physics.time,seatX:seatX,seatY:seatY)
+        var lPos = gamepad ? physics.gamepad.paw(onLeft:true,time:physics.time,seatX:seatX,seatY:seatY)
                           : (holdingPen ? physics.stylusPawGrip : physics.leftPaw.point)
-        let rPos = gamepad ? physics.gamepad.paw(onLeft:false,time:physics.time,seatX:seatX,seatY:seatY)
+        var rPos = gamepad ? physics.gamepad.paw(onLeft:false,time:physics.time,seatX:seatX,seatY:seatY)
                           : physics.rightPaw.point
 
         let lDist = hypot(lPos.x - CatPhysics.leftPawRest.x, lPos.y - CatPhysics.leftPawRest.y)
@@ -5761,7 +5771,9 @@ enum CatRenderer {
 
         let elbowFlare = (armLen - 1.0) * 18.0
         // Left arm
-        if gamepad ? physics.gamepad.leftLift < 0.055 : (lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping) {
+        let leftIdle = gamepad ? physics.gamepad.leftLift < 0.055 : (lDist < 6.0 && !physics.leftPawOnMouse && !physics.leftPawTyping)
+        let leftSwat = physics.cursorSwat.blend(left: true)
+        if leftIdle && leftSwat <= 0 {
             if idleAlpha > 0.01 {
                 ctx.saveGState()
                 if !outlineOnly && idleAlpha < 0.995 { ctx.setAlpha(idleAlpha) }
@@ -5769,6 +5781,8 @@ enum CatRenderer {
                 ctx.restoreGState()
             }
         } else {
+            let resting = leftIdle ? CGPoint(x: seatX - idleBotX, y: idleBotY) : lPos
+            lPos = physics.cursorSwat.tip(left: true, normal: resting)
             let mid = CGPoint(
                 x: (leftShoulder.x + lPos.x) * 0.5 - (physics.leftPawOnMouse ? 8 : 6) - elbowFlare,
                 y: (leftShoulder.y + lPos.y) * 0.5 - 6 + elbowFlare * 0.4
@@ -5789,7 +5803,9 @@ enum CatRenderer {
         }
 
         // Right arm
-        if gamepad ? physics.gamepad.rightLift < 0.055 : (rDist < 6.0 && !physics.rightPawTyping) {
+        let rightIdle = gamepad ? physics.gamepad.rightLift < 0.055 : (rDist < 6.0 && !physics.rightPawTyping)
+        let rightSwat = physics.cursorSwat.blend(left: false)
+        if rightIdle && rightSwat <= 0 {
             if idleAlpha > 0.01 {
                 ctx.saveGState()
                 if !outlineOnly && idleAlpha < 0.995 { ctx.setAlpha(idleAlpha) }
@@ -5797,6 +5813,8 @@ enum CatRenderer {
                 ctx.restoreGState()
             }
         } else {
+            let resting = rightIdle ? CGPoint(x: seatX + idleBotX, y: idleBotY) : rPos
+            rPos = physics.cursorSwat.tip(left: false, normal: resting)
             let mid = CGPoint(
                 x: (rightShoulder.x + rPos.x) * 0.5 + 4 + elbowFlare,
                 y: (rightShoulder.y + rPos.y) * 0.5 - 6 + elbowFlare * 0.4
@@ -6797,6 +6815,7 @@ enum CatRenderer {
         // Poses 1 / 2 / 3 in exact Xiao Douni V2Space (832x720) — larger head, shorter chubby paws!
         let angerShakeX: CGFloat = anger > 0.08 ? sin(t * 42.0) * 3.2 * anger : 0
         let headBobY = abs(leftPose - rightPose) * 2.5 + breath * 1.4 + impY * 5.2 + anger * 5.0
+            + physics.cursorSwat.biteLunge.y / deskV2Scale
         let headTiltRad = -rightPose * 0.010 + leftPose * 0.012 + physics.headTilt.value * 0.10 + impT * 0.014
         let earBob = sin(t * 2.3 - 0.5) * 0.03 + (leftPose - rightPose) * 0.04
         let faceMode = anger > 0.32 ? "angry" : (happy > 0.22 ? "happy" : "idle")
@@ -6859,9 +6878,12 @@ enum CatRenderer {
         let lTypTip = leftPose >= 0 ? lerpPt(lIdleTip, lHighTip, lTypT) : lerpPt(lIdleTip, lSlamTip, lTypT)
         let lSh = mouseBlend > 0.01 ? lerpPt(lTypSh, lMouseSh, mouseBlend) : lTypSh
         let lTip = mouseBlend > 0.01 ? lerpPt(lTypTip, lMouseTip, mouseBlend) : lTypTip
-        drawBeagleV2Paw(lSh, lTip)
+        let swat = physics.cursorSwat
+        let swatOrigin = CGPoint(x: deskTx, y: deskTy)
+        let leftSwat = swat.blend(left: true)
+        if leftSwat <= 0 { drawBeagleV2Paw(lSh, lTip) }
 
-        if isTablet && mouseBlend > 0.18 {
+        if leftSwat <= 0 && isTablet && mouseBlend > 0.18 {
             let penAlpha = smoothstep(0.18, 0.42, mouseBlend)
             ctx.saveGState()
             ctx.setAlpha(penAlpha)
@@ -6881,7 +6903,13 @@ enum CatRenderer {
         drawBeagleSpritePivot(in: ctx, "earR", px: -70 * SB, py: -61 * SB, ax: 0.5, ay: 0.10, sc: SB, rot: earBob)
         drawBeagleSprite(in: ctx, "head", cx: 0, cy: 0, sc: SB)
         drawFace(0, 0, SB, faceMode)
+        drawCursorBite(in: ctx, at: CGPoint(x: KuroRig.biteBeagleMouthX * SB, y: KuroRig.biteBeagleMouthY * SB),
+                       opening: physics.cursorSwat.biteOpen, scale: 2.5 * SB)
         ctx.restoreGState()
+
+        if leftSwat > 0 {
+            drawBeagleV2Paw(lSh, swat.tip(left: true, normal: lTip, origin: swatOrigin, scale: deskV2Scale))
+        }
 
         // 6. Right paw above keyboard & below chin
         let rTarget = CGPoint(x: physics.douniRightKeyTarget.point.x + impT * 10.0, y: physics.douniRightKeyTarget.point.y + impY * 8.5)
@@ -6891,7 +6919,7 @@ enum CatRenderer {
         let rTypT = max(0, min(1.05, abs(rightPose)))
         let rSh = rightPose >= 0 ? lerpPt(rIdleSh, rHighSh, rTypT) : lerpPt(rIdleSh, rSlamSh, rTypT)
         let rTip = rightPose >= 0 ? lerpPt(rIdleTip, rHighTip, rTypT) : lerpPt(rIdleTip, rSlamTip, rTypT)
-        drawBeagleV2Paw(rSh, rTip)
+        drawBeagleV2Paw(rSh, swat.tip(left: false, normal: rTip, origin: swatOrigin, scale: deskV2Scale))
 
         // 7. Right ear in front of face & right paw root
         ctx.saveGState()
@@ -7065,7 +7093,9 @@ enum CatRenderer {
             marquee: marquee,
             showMouse: true,
             poseOverride: nil,
-            loafMorph: loafMorph
+            loafMorph: loafMorph,
+            swatOrigin: CGPoint(x: tx, y: ty),
+            swatScale: scale
         )
         ctx.restoreGState()
     }
@@ -8146,7 +8176,9 @@ enum CatRenderer {
         marquee: Bool,
         showMouse: Bool = true,
         poseOverride: (leftPose: CGFloat, rightPose: CGFloat, mouseBlend: CGFloat)? = nil,
-        loafMorph: CGFloat = 0
+        loafMorph: CGFloat = 0,
+        swatOrigin: CGPoint = .zero,
+        swatScale: CGFloat = 1
     ) {
         let ink = skin.palette.outline?.ns ?? douniInkColor
         let cream = skin.palette.body.ns
@@ -8183,6 +8215,7 @@ enum CatRenderer {
         let headTiltRad: CGFloat = -rightPose * 0.010 + leftPose * 0.012 + physics.headTilt.value * 0.08 + impT * 0.014 + dizzyWobble
         let headBobY: CGFloat = abs(leftPose - rightPose) * 2.5 + physics.breathingOffset * 1.4 + impY * 5.2
             + hunt * 16.0 + anger * 5.0 + abs(sin(physics.time * 4.8)) * 9.0 * dizzy
+            + (poseOverride == nil ? physics.cursorSwat.biteLunge.y / swatScale : 0)
         let headSquashY: CGFloat = 1.0 - max(0, impY) * 0.028 - hunt * 0.062 - anger * 0.022
         let headSquashX: CGFloat = 1.0 + max(0, impY) * 0.014 + hunt * 0.045 + anger * 0.018
         let earLagX: CGFloat = (poseOverride != nil) ? 0 : max(-9, min(9, physics.earTwitch.value * 2.8))
@@ -8381,6 +8414,11 @@ enum CatRenderer {
                 lw: catLW
             )
 
+            if poseOverride == nil {
+                drawCursorBite(in: ctx, at: CGPoint(x: KuroRig.biteDouniMouthX, y: KuroRig.biteDouniMouthY),
+                               opening: physics.cursorSwat.biteOpen, scale: 2.5)
+            }
+
             // 2e. Expressive Comic Emotion Accents: Pulsing Red Anger Vein (💢), Alert Hunter Ticks, Orbiting Dizzy Stars!
             if anger > 0.14 {
                 let aAlpha = smoothstep(0.14, 0.55, anger)
@@ -8447,6 +8485,11 @@ enum CatRenderer {
             let effectiveLeftPose = leftPose * (1.0 - morph * 0.85) + huntTremble
             let effectiveRightPose = rightPose * (1.0 - morph * 0.85) - huntTremble
             let effectiveMouseBlend = (showMouse ? mouseBlend : 0) * (1.0 - morph)
+            let swat = physics.cursorSwat
+            let swatTarget = CGPoint(x: (swat.target.x - swatOrigin.x) / swatScale,
+                                     y: (swat.target.y - swatOrigin.y) / swatScale)
+            let leftSwat = poseOverride == nil ? swat.blend(left: true) : 0
+            let rightSwat = poseOverride == nil ? swat.blend(left: false) : 0
 
             // Left Arm (Cat's Right Arm) — slams DEAD-CENTER onto exact pressed left-half keycap, OR glides onto mouse / grips stylus!
             let lVel = (poseOverride != nil) ? 0 : physics.douniLeftRaise.velocity
@@ -8469,11 +8512,12 @@ enum CatRenderer {
                 taupe: taupe,
                 ink: ink,
                 lw: catLW,
-                swingVelocity: lVel
+                swingVelocity: lVel,
+                swatTarget: swatTarget, swatBlend: leftSwat
             )
 
             // Held Hand-Drawn Comic Stylus gripped right at the middle of the barrel by Douni's paw when using Graphics Tablet!
-            if showMouse && isTablet && effectiveMouseBlend > 0.18 {
+            if leftSwat <= 0 && showMouse && isTablet && effectiveMouseBlend > 0.18 {
                 let penAlpha = smoothstep(0.18, 0.42, effectiveMouseBlend)
                 ctx.saveGState()
                 ctx.setAlpha(penAlpha * catAlpha)
@@ -8506,7 +8550,8 @@ enum CatRenderer {
                 taupe: taupe,
                 ink: ink,
                 lw: catLW,
-                swingVelocity: rVel
+                swingVelocity: rVel,
+                swatTarget: swatTarget, swatBlend: rightSwat
             )
 
             ctx.restoreGState()
@@ -9521,7 +9566,8 @@ enum CatRenderer {
         taupe: NSColor,
         ink: NSColor,
         lw: CGFloat,
-        swingVelocity: CGFloat = 0
+        swingVelocity: CGFloat = 0,
+        swatTarget: CGPoint = .zero, swatBlend: CGFloat = 0
     ) {
         typealias ArmShape = V2ArmShape
         let poseA = ArmShape( // v2_01 ready
@@ -9577,7 +9623,11 @@ enum CatRenderer {
         let typingShape: ArmShape = pose >= 0
             ? blendShape(poseA, poseC, min(1.05, pose))
             : blendShape(poseA, poseB, min(1.05, -pose))
-        let sh = mouseBlend > 0.01 ? blendShape(typingShape, poseM, mouseBlend) : typingShape
+        var sh = mouseBlend > 0.01 ? blendShape(typingShape, poseM, mouseBlend) : typingShape
+        if swatBlend > 0 {
+            let reach = v2ChubbySlamArm(shoulder: CGPoint(x: 426, y: 350), keyPoint: swatTarget, archSign: -1)
+            sh = blendShape(sh, reach, swatBlend)
+        }
 
         let fillPath = CGMutablePath()
         fillPath.move(to: sh.shTop)
@@ -9653,7 +9703,8 @@ enum CatRenderer {
         taupe: NSColor,
         ink: NSColor,
         lw: CGFloat,
-        swingVelocity: CGFloat = 0
+        swingVelocity: CGFloat = 0,
+        swatTarget: CGPoint = .zero, swatBlend: CGFloat = 0
     ) {
         typealias ArmShape = V2ArmShape
         let poseA = ArmShape( // v2_01 resting horizontally across upper keys under chin
@@ -9698,9 +9749,13 @@ enum CatRenderer {
             )
         }
 
-        let sh: ArmShape = pose >= 0
+        var sh: ArmShape = pose >= 0
             ? blendShape(poseA, poseB, min(1.05, pose))
             : blendShape(poseA, poseC, min(1.05, -pose))
+        if swatBlend > 0 {
+            let reach = v2ChubbySlamArm(shoulder: CGPoint(x: 604, y: 372), keyPoint: swatTarget, archSign: 1)
+            sh = blendShape(sh, reach, swatBlend)
+        }
 
         // In Pose B (right arm sweeps up across lower face), softly mask out the lower chin line directly behind the arm!
         if pose > 0.35 {

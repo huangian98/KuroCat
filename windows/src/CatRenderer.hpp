@@ -3338,6 +3338,8 @@ private:
         float yawRad = physics.headYaw.value * kurorig::YawPerUnit;
         float pitchRad = physics.headPitch.value * kurorig::PitchPerUnit;
 
+        const float bite = physics.cursorSwat.biteOpen();
+        const Pt biteCenter = projectHead3D(0.0f, 15.0f + 2.0f * bite, 30.2f, yawRad, pitchRad);
         if (physics.hairGrowth.isBald()) drawBaldScalp(g, {0, 0}, std::min(1.0f, skin.shape.cheekFullness));
 
         if (isDazed(skin)) {
@@ -3346,6 +3348,7 @@ private:
                 drawDouniAngerVein(g, {kurorig::ScalpHalfWidth, kurorig::ScalpTop},
                                    0.18f, std::min(1.0f, physics.angerIntensity.value));
             }
+            drawCursorBite(g, biteCenter.x, biteCenter.y, bite);
             g.Restore(st);
             return;
         }
@@ -3362,7 +3365,7 @@ private:
             SolidBrush nb(col(skin.palette.nose));
             g.FillPath(&nb, &np);
         }
-        if (!skin.partTextureOptions.hideDefaultMouth && skin.palette.mouth.set && skin.palette.mouth.a >= 0.01 && physics.yawnAmount < 0.15f) {
+        if (!skin.partTextureOptions.hideDefaultMouth && skin.palette.mouth.set && skin.palette.mouth.a >= 0.01 && physics.yawnAmount < 0.15f && bite <= 0.06f) {
             Pt mL   = projectHead3D(-4.2f, 12.2f, 28.4f, yawRad, pitchRad);
             Pt mM   = projectHead3D(0.0f, 11.2f, 28.8f, yawRad, pitchRad);
             Pt mR   = projectHead3D(4.2f, 12.2f, 28.4f, yawRad, pitchRad);
@@ -3374,7 +3377,8 @@ private:
             g.DrawPath(&mpen, &mp);
         }
         if (isPatternedBuiltIn(skin)) drawPatternedMuzzle(g, yawRad, pitchRad);
-        if (physics.yawnAmount > 0.03f) {
+        if (bite > 0.06f) drawCursorBite(g, biteCenter.x, biteCenter.y, bite);
+        else if (physics.yawnAmount > 0.03f) {
             float yawn = std::clamp(physics.yawnAmount, 0.0f, 1.0f);
             Pt mouthCenter = projectHead3D(0.0f, 16.2f + yawn * 2.2f, 30.2f, yawRad, pitchRad);
             drawYawnMouth(g, mouthCenter, yawn, skin);
@@ -3517,6 +3521,23 @@ private:
                 }
             }
             g.Restore(eye);
+        }
+    }
+
+    static void drawCursorBite(Gdiplus::Graphics& g, float x, float y, float opening, float scale = 1.0f) {
+        using namespace Gdiplus;
+        if (opening <= 0.06f) return;
+        const float rx = kurorig::BiteMouthX * scale * (0.6f + 0.4f * opening);
+        const float ry = kurorig::BiteMouthY * scale * opening;
+        SolidBrush mouth(Color(255, 64, 18, 28)), tooth(Color(255, 255, 242, 214));
+        g.FillEllipse(&mouth, x - rx, y - ry, 2.0f * rx, 2.0f * ry);
+        for (float side : {-1.0f, 1.0f}) {
+            const PointF fang[] = {
+                {x + side * rx * 0.23f, y - ry * 0.78f},
+                {x + side * rx * 0.60f, y - ry * 0.63f},
+                {x + side * rx * 0.40f, y + ry * 0.32f}
+            };
+            g.FillPolygon(&tooth, fang, 3);
         }
     }
 
@@ -4266,7 +4287,8 @@ private:
         float idleBotY = std::max(std::max(leftIdleTop.y, rightIdleTop.y) + 14.0f, (seatY + 12.0f + (armLen - 1.0f) * 16.0f) + lieS * 12.0f);
         float elbowFlare = (armLen - 1.0f) * 18.0f;
 
-        if (gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping)) {
+        const bool leftIdle = gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping);
+        if (leftIdle && physics.cursorSwat.blend(true) <= 0.0f) {
             if (lieS < 0.78f) {
                 auto drawLeftIdle = [&](Gdiplus::Graphics& lg) {
                     drawIdleFrontLeg(lg, leftIdleTop, { seatX - idleBotX, idleBotY }, true, skin, outlineOnly);
@@ -4275,12 +4297,15 @@ private:
                 else drawLeftIdle(g);
             }
         } else {
+            const Pt resting = leftIdle ? Pt{seatX - idleBotX, idleBotY} : lPos;
+            lPos = physics.cursorSwat.tip(true, resting);
             Pt mid = { (leftShoulder.x + lPos.x) * 0.5f - (physics.leftPawOnMouse ? 8.0f : 6.0f) - elbowFlare,
                        (leftShoulder.y + lPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
             drawLimb(g, leftShoulder, mid, lPos, limbStartW, limbEndW, false, 0.78f, skin, true, outlineOnly);
         }
 
-        if (gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping)) {
+        const bool rightIdle = gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping);
+        if (rightIdle && physics.cursorSwat.blend(false) <= 0.0f) {
             if (lieS < 0.78f) {
                 auto drawRightIdle = [&](Gdiplus::Graphics& lg) {
                     drawIdleFrontLeg(lg, rightIdleTop, { seatX + idleBotX, idleBotY }, false, skin, outlineOnly);
@@ -4289,6 +4314,8 @@ private:
                 else drawRightIdle(g);
             }
         } else {
+            const Pt resting = rightIdle ? Pt{seatX + idleBotX, idleBotY} : rPos;
+            rPos = physics.cursorSwat.tip(false, resting);
             Pt mid = { (rightShoulder.x + rPos.x) * 0.5f + 4.0f + elbowFlare,
                        (rightShoulder.y + rPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
             drawLimb(g, rightShoulder, mid, rPos, limbStartW, limbEndW, true, 0.78f, skin, true, outlineOnly);
@@ -5259,7 +5286,8 @@ private:
         };
 
         float angerShakeX = (anger > 0.08f) ? std::sin(t * 42.0f) * 3.2f * anger : 0.0f;
-        float headBobY = std::fabs(leftPose - rightPose) * 2.5f + breath * 1.4f + impY * 5.2f + anger * 5.0f;
+        float headBobY = std::fabs(leftPose - rightPose) * 2.5f + breath * 1.4f + impY * 5.2f + anger * 5.0f
+            + physics.cursorSwat.biteLunge<Pt>().y / deskV2Scale;
         float headTiltRad = -rightPose * 0.010f + leftPose * 0.012f + physics.headTilt.value * 0.10f + impT * 0.014f;
         float earBob = std::sin(t * 2.3f - 0.5f) * 0.03f + (leftPose - rightPose) * 0.04f;
         int faceMode = anger > 0.32f ? 2 : (happy > 0.22f ? 1 : 0);
@@ -5300,7 +5328,9 @@ private:
         Pt lTypTip = leftPose >= 0.0f ? lerpPt(lIdleTip, lHighTip, lTypT) : lerpPt(lIdleTip, lSlamTip, lTypT);
         Pt lSh = mouseBlend > 0.01f ? lerpPt(lTypSh, lMouseSh, mouseBlend) : lTypSh;
         Pt lTip = mouseBlend > 0.01f ? lerpPt(lTypTip, lMouseTip, mouseBlend) : lTypTip;
-        drawBeagleV2Paw(lSh, lTip);
+        const auto& swat = physics.cursorSwat;
+        const float leftSwat = swat.blend(true);
+        if (leftSwat <= 0.0f) drawBeagleV2Paw(lSh, lTip);
 
         if (isTablet && mouseBlend > 0.18f) {
             float penAlpha = smoothstep(0.18f, 0.42f, mouseBlend);
@@ -5320,6 +5350,8 @@ private:
             drawBeagleSpritePivot(g, atlas, SP_EAR_R, -70*SB, -61*SB, 0.5f, 0.10f, SB, earBob);
             drawBeagleSprite(g, atlas, SP_HEAD, 0, 0, SB);
             drawFace(g, 0, 0, SB, faceMode);
+            drawCursorBite(g, kurorig::BiteBeagleMouthX * SB, kurorig::BiteBeagleMouthY * SB,
+                           physics.cursorSwat.biteOpen(), 2.5f * SB);
             g.Restore(hs);
         }
 
@@ -5330,7 +5362,8 @@ private:
         float rTypT = std::clamp(std::fabs(rightPose), 0.0f, 1.05f);
         Pt rSh = rightPose >= 0.0f ? lerpPt(rIdleSh, rHighSh, rTypT) : lerpPt(rIdleSh, rSlamSh, rTypT);
         Pt rTip = rightPose >= 0.0f ? lerpPt(rIdleTip, rHighTip, rTypT) : lerpPt(rIdleTip, rSlamTip, rTypT);
-        drawBeagleV2Paw(rSh, rTip);
+        if (leftSwat > 0.0f) drawBeagleV2Paw(lSh, swat.tip(true, lTip, deskTx, deskTy, deskV2Scale));
+        drawBeagleV2Paw(rSh, swat.tip(false, rTip, deskTx, deskTy, deskV2Scale));
 
         {
             GraphicsState hs = g.Save();
@@ -5493,7 +5526,7 @@ private:
         float ty = 22.0f;
         g.TranslateTransform(tx, ty);
         g.ScaleTransform(scale, scale);
-        drawDouniV2InSpace(g, physics, skin, kbSkin, eyeTheme, marquee, true, nullptr, loafMorph);
+        drawDouniV2InSpace(g, physics, skin, kbSkin, eyeTheme, marquee, true, nullptr, loafMorph, {tx, ty}, scale);
         g.Restore(st);
     }
 
@@ -6452,7 +6485,7 @@ private:
         bool marquee,
         bool showMouse = true,
         const V2PoseOverride* poseOverride = nullptr,
-        float loafMorph = 0.0f
+        float loafMorph = 0.0f, Pt swatOrigin = {}, float swatScale = 1.0f
     ) {
         using namespace Gdiplus;
         Color ink = skin.palette.outline.set ? col(skin.palette.outline) : douniInkColor();
@@ -6487,7 +6520,8 @@ private:
         float angerShakeX = (anger > 0.08f) ? std::sin(physics.time * 42.0f) * 3.2f * anger : 0.0f;
         float headTiltRad = -rightPose * 0.010f + leftPose * 0.012f + physics.headTilt.value * 0.08f + impT * 0.014f + dizzyWobble;
         float headBobY = std::fabs(leftPose - rightPose) * 2.5f + physics.breathingOffset() * 1.4f + impY * 5.2f
-            + hunt * 16.0f + anger * 5.0f + std::fabs(std::sin(physics.time * 4.8f)) * 9.0f * dizzy;
+            + hunt * 16.0f + anger * 5.0f + std::fabs(std::sin(physics.time * 4.8f)) * 9.0f * dizzy
+            + (poseOverride ? 0.0f : physics.cursorSwat.biteLunge<Pt>().y / swatScale);
         float headSquashY = 1.0f - std::max(0.0f, impY) * 0.028f - hunt * 0.062f - anger * 0.022f;
         float headSquashX = 1.0f + std::max(0.0f, impY) * 0.014f + hunt * 0.045f + anger * 0.018f;
         float earLagX = poseOverride ? 0.0f : std::clamp(physics.earTwitch.value * 2.8f, -9.0f, 9.0f);
@@ -6612,6 +6646,11 @@ private:
                 drawV2BobaEye(lg, { 652.0f, 274.0f }, 46.5f, false, gazeX, gazeY, blink,
                               hunt, v2Dizzy, physics.dizzyPhase, anger, cream, ink, catLW);
 
+                if (!poseOverride) {
+                    drawCursorBite(lg, kurorig::BiteDouniMouthX, kurorig::BiteDouniMouthY,
+                                   physics.cursorSwat.biteOpen(), 2.5f);
+                }
+
                 // 2e. Expressive Comic Emotion Accents: Pulsing Red Anger Vein, Alert Hunter Ticks, Orbiting Dizzy Stars!
                 if (anger > 0.14f) {
                     float aAlpha = smoothstep(0.14f, 0.55f, anger);
@@ -6665,6 +6704,10 @@ private:
                 float effectiveMouseBlend = (showMouse ? mouseBlend : 0.0f) * (1.0f - morph);
 
                 // Left Arm (Cat's Right Arm) — slams DEAD-CENTER onto exact pressed left-half keycap, OR glides onto mouse / grips stylus!
+                const auto& swat = physics.cursorSwat;
+                const float leftSwat = poseOverride ? 0.0f : swat.blend(true);
+                const float rightSwat = poseOverride ? 0.0f : swat.blend(false);
+                const Pt swatTarget = swat.target<Pt>(swatOrigin.x, swatOrigin.y, swatScale);
                 float lVel = poseOverride ? 0.0f : physics.douniLeftRaise.velocity;
                 Pt lTarget = {
                     physics.douniLeftKeyTarget.point().x + impT * 10.0f,
@@ -6678,10 +6721,10 @@ private:
 
                 drawV2LeftArm(lg, effectiveLeftPose, effectiveMouseBlend, leftToolTarget,
                               poseOverride ? nullptr : &lTarget,
-                              cream, taupe, ink, catLW, lVel);
+                              cream, taupe, ink, catLW, lVel, swatTarget, leftSwat);
 
                 // Held Hand-Drawn Comic Stylus gripped right at the middle of barrel by Douni's left paw!
-                if (showMouse && isTablet && effectiveMouseBlend > 0.18f) {
+                if (leftSwat <= 0.0f && showMouse && isTablet && effectiveMouseBlend > 0.18f) {
                     float penAlpha = smoothstep(0.18f, 0.42f, effectiveMouseBlend);
                     GraphicsState ps = lg.Save();
                     Pt nibDrawPt = { v2Nib.x, v2Nib.y + tabletPress * 4.0f };
@@ -6700,7 +6743,7 @@ private:
                     physics.douniRightKeyTarget.point().y + impY * 8.5f
                 };
                 drawV2RightArm(lg, effectiveRightPose, poseOverride ? nullptr : &rTarget,
-                               cream, taupe, ink, catLW, rVel);
+                               cream, taupe, ink, catLW, rVel, swatTarget, rightSwat);
 
                 lg.Restore(as);
             });
@@ -7595,7 +7638,8 @@ private:
     static void drawV2LeftArm(
         Gdiplus::Graphics& g, float pose, float mouseBlend, Pt mouseTarget,
         const Pt* slamTarget, Gdiplus::Color cream, Gdiplus::Color taupe, Gdiplus::Color ink,
-        float lw, float swingVelocity = 0.0f
+        float lw, float swingVelocity = 0.0f,
+        Pt swatTarget = {}, float swatBlend = 0.0f
     ) {
         using namespace Gdiplus;
         const V2ArmShape poseA = {
@@ -7627,6 +7671,10 @@ private:
             ? blendV2ArmShape(poseA, poseC, std::min(1.05f, pose))
             : blendV2ArmShape(poseA, poseB, std::min(1.05f, -pose));
         V2ArmShape sh = (mouseBlend > 0.01f) ? blendV2ArmShape(typingShape, poseM, mouseBlend) : typingShape;
+        if (swatBlend > 0.0f) {
+            const auto reach = v2ChubbySlamArm({426.0f, 350.0f}, swatTarget, -1.0f);
+            sh = blendV2ArmShape(sh, reach, swatBlend);
+        }
 
         GraphicsPath fillPath, strokePath;
         strokePath.AddBezier(PointF(sh.shTop.x, sh.shTop.y), PointF(sh.topC1.x, sh.topC1.y), PointF(sh.topC2.x, sh.topC2.y), PointF(sh.tip.x, sh.tip.y));
@@ -7680,7 +7728,8 @@ private:
     static void drawV2RightArm(
         Gdiplus::Graphics& g, float pose, const Pt* slamTarget,
         Gdiplus::Color cream, Gdiplus::Color taupe, Gdiplus::Color ink,
-        float lw, float swingVelocity = 0.0f
+        float lw, float swingVelocity = 0.0f,
+        Pt swatTarget = {}, float swatBlend = 0.0f
     ) {
         using namespace Gdiplus;
         const V2ArmShape poseA = {
@@ -7704,6 +7753,10 @@ private:
         V2ArmShape sh = (pose >= 0.0f)
             ? blendV2ArmShape(poseA, poseB, std::min(1.05f, pose))
             : blendV2ArmShape(poseA, poseC, std::min(1.05f, -pose));
+        if (swatBlend > 0.0f) {
+            const auto reach = v2ChubbySlamArm({604.0f, 372.0f}, swatTarget, 1.0f);
+            sh = blendV2ArmShape(sh, reach, swatBlend);
+        }
 
         // In Pose B (right arm sweeps up across lower face), softly mask out the lower chin line directly behind the arm!
         if (pose > 0.35f) {

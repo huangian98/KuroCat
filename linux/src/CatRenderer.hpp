@@ -3534,6 +3534,8 @@ private:
         float yawRad = physics.headYaw.value * kurorig::YawPerUnit;
         float pitchRad = physics.headPitch.value * kurorig::PitchPerUnit;
 
+        const float bite = physics.cursorSwat.biteOpen();
+        const Pt biteCenter = projectHead3D(0.0f, 15.0f + 2.0f * bite, 30.2f, yawRad, pitchRad);
         if (physics.hairGrowth.isBald()) drawBaldScalp(cr, {0, 0}, std::min(1.0f, skin.shape.cheekFullness));
 
         if (skin.renderStyle == SkinRenderStyle::Dazed) {
@@ -3542,6 +3544,7 @@ private:
                 drawDouniAngerVein(cr, {kurorig::ScalpHalfWidth, kurorig::ScalpTop},
                                    0.18f, std::min(1.0f, physics.angerIntensity.value));
             }
+            drawCursorBite(cr, biteCenter.x, biteCenter.y, bite);
             cairo_restore(cr);
             return;
         }
@@ -3559,7 +3562,7 @@ private:
             setCol(cr, skin.palette.nose);
             cairo_fill(cr);
         }
-        if (!skin.partTextureOptions.hideDefaultMouth && skin.palette.mouth.set && skin.palette.mouth.a >= 0.01 && physics.yawnAmount < 0.15f) {
+        if (!skin.partTextureOptions.hideDefaultMouth && skin.palette.mouth.set && skin.palette.mouth.a >= 0.01 && physics.yawnAmount < 0.15f && bite <= 0.06f) {
             Pt mL = projectHead3D(-4.2f, 12.2f, 28.4f, yawRad, pitchRad);
             Pt mM = projectHead3D(0.0f, 11.2f, 28.8f, yawRad, pitchRad);
             Pt mR = projectHead3D(4.2f, 12.2f, 28.4f, yawRad, pitchRad);
@@ -3573,7 +3576,8 @@ private:
             cairo_stroke(cr);
         }
         if (usesPatternedMuzzle(skin)) drawPatternedMuzzle(cr, yawRad, pitchRad);
-        if (physics.yawnAmount > 0.03f) drawYawnMouth(cr, yawRad, pitchRad, physics.yawnAmount, skin);
+        if (bite > 0.06f) drawCursorBite(cr, biteCenter.x, biteCenter.y, bite);
+        else if (physics.yawnAmount > 0.03f) drawYawnMouth(cr, yawRad, pitchRad, physics.yawnAmount, skin);
         drawWhiskers3D(cr, yawRad, pitchRad, physics, skin);
 
         // Pulsing red anime anger vein (💢) when typing super fast
@@ -3601,6 +3605,30 @@ private:
             cairo_restore(cr);
         }
 
+        cairo_restore(cr);
+    }
+
+    static void drawCursorBite(cairo_t* cr, double x, double y, double opening, double scale = 1.0) {
+        if (opening <= 0.06) return;
+        const double rx = kurorig::BiteMouthX * scale * (0.6 + 0.4 * opening);
+        const double ry = kurorig::BiteMouthY * scale * opening;
+        cairo_save(cr);
+        cairo_translate(cr, x, y);
+        cairo_set_source_rgb(cr, 0.25, 0.07, 0.11);
+        cairo_new_path(cr);
+        cairo_save(cr);
+        cairo_scale(cr, rx, ry);
+        cairo_arc(cr, 0, 0, 1, 0, 6.283185307179586);
+        cairo_restore(cr);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 1, 0.95, 0.84);
+        for (double side : {-1.0, 1.0}) {
+            cairo_move_to(cr, side * rx * 0.23, -ry * 0.78);
+            cairo_line_to(cr, side * rx * 0.60, -ry * 0.63);
+            cairo_line_to(cr, side * rx * 0.40, ry * 0.32);
+            cairo_close_path(cr);
+        }
+        cairo_fill(cr);
         cairo_restore(cr);
     }
 
@@ -4360,7 +4388,8 @@ private:
         float idleBotY = std::max(std::max(lIdleTop.y, rIdleTop.y) + 14.0f, (seatY + 12.0f + (armLen - 1.0f) * 16.0f) + lieS * 12.0f);
         float elbowFlare = (armLen - 1.0f) * 18.0f;
 
-        if (gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping)) {
+        const bool leftIdle = gamepad ? physics.gamepad.leftLift < 0.055f : (lDist < 6.0f && !physics.leftPawOnMouse && !physics.leftPawTyping);
+        if (leftIdle && physics.cursorSwat.blend(true) <= 0.0f) {
             if (lieS < 0.78f) {
                 cairo_save(cr);
                 if (!outlineOnly && idleAlpha < 0.995) cairo_push_group(cr);
@@ -4369,12 +4398,15 @@ private:
                 cairo_restore(cr);
             }
         } else {
+            const Pt resting = leftIdle ? Pt{seatX - idleBotX, idleBotY} : lPos;
+            lPos = physics.cursorSwat.tip(true, resting);
             Pt mid = { (lSh.x + lPos.x) * 0.5f - (physics.leftPawOnMouse ? 8.0f : 6.0f) - elbowFlare,
                        (lSh.y + lPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
             drawLimb(cr, lSh, mid, lPos, limbStartW, limbEndW, false, 0.78f, skin, true, outlineOnly);
         }
 
-        if (gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping)) {
+        const bool rightIdle = gamepad ? physics.gamepad.rightLift < 0.055f : (rDist < 6.0f && !physics.rightPawTyping);
+        if (rightIdle && physics.cursorSwat.blend(false) <= 0.0f) {
             if (lieS < 0.78f) {
                 cairo_save(cr);
                 if (!outlineOnly && idleAlpha < 0.995) cairo_push_group(cr);
@@ -4383,6 +4415,8 @@ private:
                 cairo_restore(cr);
             }
         } else {
+            const Pt resting = rightIdle ? Pt{seatX + idleBotX, idleBotY} : rPos;
+            rPos = physics.cursorSwat.tip(false, resting);
             Pt mid = { (rSh.x + rPos.x) * 0.5f + 4.0f + elbowFlare,
                        (rSh.y + rPos.y) * 0.5f - 6.0f + elbowFlare * 0.4f };
             drawLimb(cr, rSh, mid, rPos, limbStartW, limbEndW, true, 0.78f, skin, true, outlineOnly);
@@ -5239,7 +5273,8 @@ private:
         };
 
         double angerShakeX = (anger > 0.08) ? std::sin(t * 42.0) * 3.2 * anger : 0.0;
-        double headBobY = std::fabs(leftPose - rightPose) * 2.5 + breath * 1.4 + impY * 5.2 + anger * 5.0;
+        double headBobY = std::fabs(leftPose - rightPose) * 2.5 + breath * 1.4 + impY * 5.2 + anger * 5.0
+            + physics.cursorSwat.biteLunge<Pt>().y / deskV2Scale;
         double headTiltRad = -rightPose * 0.010 + leftPose * 0.012 + (double)physics.headTilt.value * 0.10 + impT * 0.014;
         double earBob = std::sin(t * 2.3 - 0.5) * 0.03 + (leftPose - rightPose) * 0.04;
         int faceMode = anger > 0.32 ? 2 : (happy > 0.22 ? 1 : 0);
@@ -5280,7 +5315,9 @@ private:
         PtD lTypTip = leftPose >= 0.0 ? lerpPtD(lIdleTip, lHighTip, lTypT) : lerpPtD(lIdleTip, lSlamTip, lTypT);
         PtD lSh = mouseBlend > 0.01 ? lerpPtD(lTypSh, lMouseSh, mouseBlend) : lTypSh;
         PtD lTip = mouseBlend > 0.01 ? lerpPtD(lTypTip, lMouseTip, mouseBlend) : lTypTip;
-        drawBeagleV2Paw(lSh, lTip);
+        const auto& swat = physics.cursorSwat;
+        const float leftSwat = swat.blend(true);
+        if (leftSwat <= 0.0f) drawBeagleV2Paw(lSh, lTip);
 
         if (isTablet && mouseBlend > 0.18) {
             double penAlpha = smoothstepD(0.18, 0.42, mouseBlend);
@@ -5300,6 +5337,8 @@ private:
         drawBeagleSpritePivot(cr, atlas, SP_EAR_R, -70*SB, -61*SB, 0.5, 0.10, SB, earBob);
         drawBeagleSprite(cr, atlas, SP_HEAD, 0, 0, SB);
         drawFace(0, 0, SB, faceMode);
+        drawCursorBite(cr, kurorig::BiteBeagleMouthX * SB, kurorig::BiteBeagleMouthY * SB,
+                       physics.cursorSwat.biteOpen(), 2.5 * SB);
         cairo_restore(cr);
 
         PtD rTarget = { (double)physics.douniRightKeyTarget.point().x + impT * 10.0, (double)physics.douniRightKeyTarget.point().y + impY * 8.5 };
@@ -5309,7 +5348,8 @@ private:
         double rTypT = std::clamp(std::fabs(rightPose), 0.0, 1.05);
         PtD rSh = rightPose >= 0.0 ? lerpPtD(rIdleSh, rHighSh, rTypT) : lerpPtD(rIdleSh, rSlamSh, rTypT);
         PtD rTip = rightPose >= 0.0 ? lerpPtD(rIdleTip, rHighTip, rTypT) : lerpPtD(rIdleTip, rSlamTip, rTypT);
-        drawBeagleV2Paw(rSh, rTip);
+        if (leftSwat > 0.0f) drawBeagleV2Paw(lSh, swat.tip(true, lTip, deskTx, deskTy, deskV2Scale));
+        drawBeagleV2Paw(rSh, swat.tip(false, rTip, deskTx, deskTy, deskV2Scale));
 
         cairo_save(cr);
         cairo_translate(cr, 562.0 + angerShakeX, 236.0 + headBobY);
@@ -5455,7 +5495,7 @@ private:
         double ty = 22.0;
         cairo_translate(cr, tx, ty);
         cairo_scale(cr, scale, scale);
-        drawDouniV2InSpace(cr, physics, skin, kbSkin, eyeTheme, marquee, true, nullptr, loafMorph);
+        drawDouniV2InSpace(cr, physics, skin, kbSkin, eyeTheme, marquee, true, nullptr, loafMorph, {tx, ty}, scale);
         cairo_restore(cr);
     }
 
@@ -5878,7 +5918,7 @@ public:
     static void drawDouniV2InSpace(cairo_t* cr, const CatPhysics& physics, const SkinSpec& skin,
                                    const KeyboardSkinSpec& kbSkin, EyeColorTheme eyeTheme, bool marquee,
                                    bool showMouse = true, const DouniV2PoseOverride* poseOverride = nullptr,
-                                   double loafMorph = 0.0) {
+                                   double loafMorph = 0.0, PtD swatOrigin = {0.0, 0.0}, double swatScale = 1.0) {
         RGBA ink = skin.palette.outline.set ? toRGBA(skin.palette.outline) : douniInkColor;
         RGBA cream = toRGBA(skin.palette.body);
         RGBA taupe = toRGBA(skin.palette.points.set ? skin.palette.points : skin.palette.paws);
@@ -5911,7 +5951,8 @@ public:
         double angerShakeX = anger > 0.08 ? std::sin((double)physics.time * 42.0) * 3.2 * anger : 0.0;
         double headTiltRad = -rightPose * 0.010 + leftPose * 0.012 + (double)physics.headTilt.value * 0.08 + impT * 0.014 + dizzyWobble;
         double headBobY = std::fabs(leftPose - rightPose) * 2.5 + (double)physics.breathingOffset() * 1.4 + impY * 5.2
-            + hunt * 16.0 + anger * 5.0 + std::fabs(std::sin((double)physics.time * 4.8)) * 9.0 * dizzy;
+            + hunt * 16.0 + anger * 5.0 + std::fabs(std::sin((double)physics.time * 4.8)) * 9.0 * dizzy
+            + (poseOverride ? 0.0 : physics.cursorSwat.biteLunge<Pt>().y / swatScale);
         double headSquashY = 1.0 - std::max(0.0, impY) * 0.028 - hunt * 0.062 - anger * 0.022;
         double headSquashX = 1.0 + std::max(0.0, impY) * 0.014 + hunt * 0.045 + anger * 0.018;
         double earLagX = poseOverride ? 0.0 : std::clamp((double)physics.earTwitch.value * 2.8, -9.0, 9.0);
@@ -6054,6 +6095,11 @@ public:
             drawV2BobaEye(cr, { 518.0, 262.0 }, 47.5, true,  gazeX, gazeY, blink, hunt, v2Dizzy, (double)physics.dizzyPhase, anger, cream, ink, catLW);
             drawV2BobaEye(cr, { 652.0, 274.0 }, 46.5, false, gazeX, gazeY, blink, hunt, v2Dizzy, (double)physics.dizzyPhase, anger, cream, ink, catLW);
 
+            if (!poseOverride) {
+                drawCursorBite(cr, kurorig::BiteDouniMouthX, kurorig::BiteDouniMouthY,
+                               physics.cursorSwat.biteOpen(), 2.5);
+            }
+
             // 2e. Expressive Comic Emotion Accents: Pulsing Red Anger Vein (💢), Alert Hunter Ticks, Orbiting Dizzy Stars!
             if (anger > 0.14) {
                 double aAlpha = smoothstepD(0.14, 0.55, anger);
@@ -6123,6 +6169,10 @@ public:
             double effectiveMouseBlend = (showMouse ? mouseBlend : 0.0) * (1.0 - morph);
 
             // Left Arm (Cat's Right Arm) — slams DEAD-CENTER onto exact pressed left-half keycap, OR glides onto mouse / grips stylus!
+            const auto& swat = physics.cursorSwat;
+            const double leftSwat = poseOverride ? 0.0 : swat.blend(true);
+            const double rightSwat = poseOverride ? 0.0 : swat.blend(false);
+            const PtD swatTarget = swat.target<PtD>(swatOrigin.x, swatOrigin.y, swatScale);
             double lVel = poseOverride ? 0.0 : (double)physics.douniLeftRaise.velocity;
             PtD lTargetPt = {
                 (double)physics.douniLeftKeyTarget.point().x + impT * 10.0,
@@ -6138,11 +6188,11 @@ public:
                 cr, effectiveLeftPose, effectiveMouseBlend,
                 leftToolTarget,
                 poseOverride ? nullptr : &lTargetPt,
-                cream, taupe, ink, catLW, lVel
+                cream, taupe, ink, catLW, lVel, swatTarget, leftSwat
             );
 
             // Held Hand-Drawn Comic Stylus gripped right at the middle of barrel by Douni's left paw!
-            if (showMouse && isTablet && effectiveMouseBlend > 0.18) {
+            if (leftSwat <= 0.0 && showMouse && isTablet && effectiveMouseBlend > 0.18) {
                 double penAlpha = smoothstepD(0.18, 0.42, effectiveMouseBlend);
                 cairo_save(cr);
                 bool groupPen = (penAlpha < 0.995);
@@ -6167,7 +6217,7 @@ public:
             drawV2RightArm(
                 cr, effectiveRightPose,
                 poseOverride ? nullptr : &rTargetPt,
-                cream, taupe, ink, catLW, rVel
+                cream, taupe, ink, catLW, rVel, swatTarget, rightSwat
             );
 
             if (groupArms) {
@@ -8558,7 +8608,8 @@ private:
 
     static void drawV2LeftArm(cairo_t* cr, double pose, double mouseBlend, PtD mouseTarget,
                               const PtD* slamTarget, RGBA cream, RGBA taupe, RGBA ink, double lw,
-                              double swingVelocity = 0.0) {
+                              double swingVelocity = 0.0,
+        PtD swatTarget = {0.0, 0.0}, double swatBlend = 0.0) {
         V2ArmShape poseA = {
             { 416.0, 312.0 }, { 416.0, 374.0 }, { 242.0, 346.0 },
             { 344.0, 288.0 }, { 260.0, 298.0 }, { 242.0, 392.0 }, { 332.0, 386.0 },
@@ -8588,6 +8639,10 @@ private:
             ? blendArmShape(poseA, poseC, std::min(1.05, pose))
             : blendArmShape(poseA, poseB, std::min(1.05, -pose));
         V2ArmShape sh = (mouseBlend > 0.01) ? blendArmShape(typingShape, poseM, mouseBlend) : typingShape;
+        if (swatBlend > 0.0) {
+            const auto reach = v2ChubbySlamArm({426.0, 350.0}, swatTarget);
+            sh = blendArmShape(sh, reach, swatBlend);
+        }
 
         auto traceArm = [&](bool closed) {
             cairo_new_path(cr);
@@ -8651,7 +8706,8 @@ private:
     }
 
     static void drawV2RightArm(cairo_t* cr, double pose, const PtD* slamTarget,
-                               RGBA cream, RGBA taupe, RGBA ink, double lw, double swingVelocity = 0.0) {
+                               RGBA cream, RGBA taupe, RGBA ink, double lw, double swingVelocity = 0.0,
+        PtD swatTarget = {0.0, 0.0}, double swatBlend = 0.0) {
         V2ArmShape poseA = {
             { 616.0, 344.0 }, { 618.0, 406.0 }, { 410.0, 368.0 },
             { 544.0, 306.0 }, { 432.0, 306.0 }, { 406.0, 414.0 }, { 522.0, 414.0 },
@@ -8673,6 +8729,10 @@ private:
         V2ArmShape sh = (pose >= 0.0)
             ? blendArmShape(poseA, poseB, std::min(1.05, pose))
             : blendArmShape(poseA, poseC, std::min(1.05, -pose));
+        if (swatBlend > 0.0) {
+            const auto reach = v2ChubbySlamArm({604.0, 372.0}, swatTarget);
+            sh = blendArmShape(sh, reach, swatBlend);
+        }
 
         // In Pose B (right arm sweeps up across lower face), softly mask out the lower chin line directly behind the arm!
         if (pose > 0.35) {

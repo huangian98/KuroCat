@@ -235,6 +235,7 @@ struct RenderedPoseSnapshot {
     int language = 0;
     bool isMusicPlaying = false;
     bool isBald = false;
+    bool swatting = false;
     feeding::Phase feedingPhase = feeding::Phase::Idle;
     int gamepadFrame = -1;
     bool passwordFieldFocused = false;
@@ -268,7 +269,7 @@ struct RenderedPoseSnapshot {
                passwordFieldFocused == o.passwordFieldFocused &&
                floatingKeycapCount == o.floatingKeycapCount && feedingPhase == o.feedingPhase &&
                edgePeek == o.edgePeek &&
-               isMusicPlaying == o.isMusicPlaying && isBald == o.isBald && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
+               isMusicPlaying == o.isMusicPlaying && isBald == o.isBald && swatting == o.swatting && gamepadFrame == o.gamepadFrame && foregroundBlocksKeys == o.foregroundBlocksKeys &&
                leftMouseDown == o.leftMouseDown && rightMouseDown == o.rightMouseDown &&
                activeKeyCount == o.activeKeyCount && activeKeyHash == o.activeKeyHash &&
                totalKeystrokesToday == o.totalKeystrokesToday && totalPetSessions == o.totalPetSessions &&
@@ -6160,17 +6161,28 @@ void tickAndRender(AppState& app) {
             computeDefaultOrigin(w, h, x, y);
         gazeRect = {x, y, x + w, y + h};
     }
-    if (app.physics.feeding.phase == feeding::Phase::Holding) {
-        POINT cursor = {};
-        if (GetCursorPos(&cursor))
-            app.physics.feeding.follow((float)(cursor.x - wr.left) * CatPhysics::CanvasWidth / w,
-                                       (float)(cursor.y - wr.top) * CatPhysics::CanvasHeight / h);
+    POINT cursor{};
+    Pt swatPoint{};
+    const Pt* swatCursor = nullptr;
+    const bool canUseCursor = !app.isDragging && app.activeResizeCorner < 0 && !app.isRotating
+        && !(app.settings.obsCaptureMode == 1 && app.settings.obsHideDesktop);
+    const bool gotCursor = (canUseCursor || app.physics.feeding.phase == feeding::Phase::Holding) && GetCursorPos(&cursor);
+    if (gotCursor) {
+        const Pt rawPoint = {
+            static_cast<float>(cursor.x - wr.left) * CatPhysics::CanvasWidth / w,
+            static_cast<float>(cursor.y - wr.top) * CatPhysics::CanvasHeight / h
+        };
+        app.physics.feeding.follow(rawPoint.x, rawPoint.y);
+        if (canUseCursor && PtInRect(&wr, cursor)) {
+            swatPoint = CatRenderer::canvasPointToCatSpace(rawPoint, app.settings.flipHorizontal, app.settings.rotationDeg);
+            swatCursor = &swatPoint;
+        }
     }
     app.physics.step(dt, gazeRect, app.input, app.settings,
                      curSkin.typingStyle == SkinTypingStyle::Douni,
                      curSkin.renderStyle == SkinRenderStyle::Douni,
                      isClassicBuiltIn,
-                     curSkin.renderStyle == SkinRenderStyle::Beagle);
+                     curSkin.renderStyle == SkinRenderStyle::Beagle, swatCursor);
     app.keySound.updatePurrMood(std::max(app.physics.petHeadIntensity, app.physics.petBodyIntensity),
                                 app.physics.sleepiness,
                                 app.physics.lieIntensity.value,
@@ -6195,14 +6207,11 @@ void tickAndRender(AppState& app) {
         app.physics.updateTailHover(nullptr);
     }
     // Smart Click-Through + Petting Detection
-    if (!(app.settings.obsCaptureMode == 1 && app.settings.obsHideDesktop) &&
-        !app.isDragging && app.activeResizeCorner < 0 && !app.isRotating) {
-        POINT cur = {};
-        GetCursorPos(&cur);
-        if (PtInRect(&wr, cur)) {
-            Pt rawCp = {
-                (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
-                (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
+    if (canUseCursor) {
+        if (gotCursor && PtInRect(&wr, cursor)) {
+            const Pt rawCp = {
+                static_cast<float>(cursor.x - wr.left) * CatPhysics::CanvasWidth / w,
+                static_cast<float>(cursor.y - wr.top) * CatPhysics::CanvasHeight / h
             };
             if (app.settings.isEditMode) {
                 setClickThrough(app.hwnd, false);
@@ -6289,6 +6298,7 @@ void tickAndRender(AppState& app) {
     curPose.language = app.settings.language;
     curPose.isMusicPlaying = app.physics.isMusicPlaying;
     curPose.isBald = app.physics.hairGrowth.isBald();
+    curPose.swatting = app.physics.cursorSwat.active();
     curPose.feedingPhase = app.physics.feeding.phase;
     curPose.gamepadFrame = app.physics.holdsGamepad() ? (int)(app.physics.time * 20.0f) : -1;
     curPose.foregroundBlocksKeys = app.foregroundBlocksKeys;
@@ -6329,7 +6339,8 @@ void tickAndRender(AppState& app) {
 
     const double alarmElapsed = app.timerClockRinging ? focusTimerNow() - app.timerAlarmStarted : -1;
     const bool clockShaking = timer_clock::alarmShakeActive(alarmElapsed);
-    if (!app.forceRedraw && !app.physics.feeding.moving() && curPose.floatingKeycapCount == 0 && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
+    if (!app.forceRedraw && !curPose.swatting
+        && !app.physics.feeding.moving() && curPose.floatingKeycapCount == 0 && !clockShaking && !app.timerClockWasShaking && curPose == app.lastRenderedPose) {
         return;
     }
     app.lastRenderedPose = curPose;

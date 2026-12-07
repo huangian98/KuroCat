@@ -33,6 +33,23 @@
     "revivePromptY": 52,
     "revivePromptHeight": 22
   },
+  "cursorSwat": {
+    "swatComicCenterX": 238,
+    "swatCenterY": 167,
+    "swatReachX": 94,
+    "swatReachY": 68,
+    "biteCenterY": 139,
+    "biteReachX": 36,
+    "biteReachY": 34,
+    "biteLungeX": 17,
+    "biteLungeY": 14,
+    "biteMouthX": 9.0,
+    "biteMouthY": 5.8,
+    "biteBeagleMouthX": -28,
+    "biteBeagleMouthY": 70,
+    "biteDouniMouthX": 589,
+    "biteDouniMouthY": 326
+  },
   "hairGrowth": {
     "creamX": 108, "creamY": 17, "creamWidth": 144, "creamHeight": 30,
     "scalpHalfWidth": 26, "scalpTop": -29, "scalpHeight": 16
